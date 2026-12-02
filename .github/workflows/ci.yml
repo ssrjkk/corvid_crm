@@ -46,7 +46,14 @@ jobs:
         run: npm run db:check
 
       - name: Миграции тестовой БД + тесты
-        run: npm test
+        # tee держит строку итога в файле, чтобы следующий шаг сверил README
+        # с фактическим прогоном; pipefail — иначе красный npm test стал бы зелёным.
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee vitest.log
+
+      - name: Число тестов в README совпадает с прогоном
+        run: node scripts/check-test-count.mjs vitest.log
 
       # Next 16 генерирует LayoutProps/PageProps в .next/types; на чистом
       # раннере до сборки их нет, поэтому tsc обязан идти после typegen.

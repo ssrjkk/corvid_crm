@@ -29,9 +29,13 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+*.log
 
 # env files (can opt-in for committing if needed)
 .env*
+# .env.example — единственный env-файл, который обязан быть в репозитории
+# (README: `cp .env.example .env`); без исключения он молча не коммитился бы.
+!.env.example
 
 # vercel
 .vercel
