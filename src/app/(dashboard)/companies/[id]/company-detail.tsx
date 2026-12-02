@@ -14,8 +14,10 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { StatusBadge } from "@/components/status-badge"
+import { WebsiteLink } from "@/components/website-link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -42,11 +44,23 @@ type Company = NonNullable<RouterOutputs["companies"]["getById"]>
 
 export default function CompanyDetail({ companyId }: { companyId: string }) {
   const { canWrite } = usePermissions()
-  const { data: company, isLoading } = trpc.companies.getById.useQuery({ id: companyId })
+  const { data: company, isLoading, isError, refetch } = trpc.companies.getById.useQuery({ id: companyId })
   const [editOpen, setEditOpen] = useState(false)
 
   if (isLoading) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка компании...</div>
+  }
+
+  // Сбой запроса иначе попадает в ветку «не найдена» и убеждает, что записи нет.
+  if (isError) {
+    return (
+      <div className="space-y-4 py-6">
+        <QueryError subject="компанию" onRetry={refetch} />
+        <Button nativeButton={false} variant="outline" render={<Link href="/companies" />}>
+          Вернуться к компаниям
+        </Button>
+      </div>
+    )
   }
 
   if (!company) {
@@ -174,7 +188,7 @@ export default function CompanyDetail({ companyId }: { companyId: string }) {
               {company.email && (
                 <a
                   href={`mailto:${company.email}`}
-                  className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere] hover:underline"
+                  className="flex min-w-0 items-center gap-2 font-mono [overflow-wrap:anywhere] hover:underline"
                 >
                   <Mail className="h-4 w-4 shrink-0 text-muted-foreground" />
                   {company.email}
@@ -183,22 +197,17 @@ export default function CompanyDetail({ companyId }: { companyId: string }) {
               {company.phone && (
                 <a
                   href={`tel:${company.phone}`}
-                  className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere] hover:underline"
+                  className="flex min-w-0 items-center gap-2 font-mono [overflow-wrap:anywhere] hover:underline"
                 >
                   <Phone className="h-4 w-4 shrink-0 text-muted-foreground" />
                   {company.phone}
                 </a>
               )}
               {company.website && (
-                <a
-                  href={company.website}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere] hover:underline"
-                >
+                <div className="flex min-w-0 items-center gap-2">
                   <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  {company.website}
-                </a>
+                  <WebsiteLink website={company.website} className="[overflow-wrap:anywhere]" />
+                </div>
               )}
               {company.address && (
                 <div className="flex min-w-0 items-start gap-2">

@@ -20,7 +20,8 @@ import { trpc } from "@/lib/trpc/client"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { taskStatusLabels } from "@/lib/labels"
+import { QueryError } from "@/components/query-error"
+import { dateOnlyAnchor, taskStatusLabels } from "@/lib/labels"
 
 type CalendarEvent = {
   id: string
@@ -37,8 +38,8 @@ export default function CalendarPage() {
   // The current date is only known on the client, so initialise it after mount.
   // This keeps the page prerenderable under Cache Components.
   const [currentMonth, setCurrentMonth] = useState<Date | null>(null)
-  const { data: tasks = [], isLoading: tasksLoading } = trpc.tasks.getAll.useQuery()
-  const { data: projects = [], isLoading: projectsLoading } = trpc.projects.getAll.useQuery()
+  const { data: tasks = [], isLoading: tasksLoading, isError: tasksFailed, refetch: refetchTasks } = trpc.tasks.getAll.useQuery()
+  const { data: projects = [], isLoading: projectsLoading, isError: projectsFailed, refetch: refetchProjects } = trpc.projects.getAll.useQuery()
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the calendar can only know "today" on the client; this keeps the page prerenderable
@@ -52,7 +53,7 @@ export default function CalendarPage() {
       list.push({
         id: `task-${task.id}`,
         title: task.title,
-        date: new Date(task.dueDate),
+        date: dateOnlyAnchor(task.dueDate),
         kind: "task",
         href: task.dealId ? `/deals/${task.dealId}` : "/tasks",
         status: taskStatusLabels[task.status] ?? task.status,
@@ -63,7 +64,7 @@ export default function CalendarPage() {
       list.push({
         id: `project-${project.id}`,
         title: project.name,
-        date: new Date(project.deadline),
+        date: dateOnlyAnchor(project.deadline),
         kind: "project",
         href: `/projects/${project.id}`,
         status: "Дедлайн проекта",
@@ -81,13 +82,16 @@ export default function CalendarPage() {
   }, [currentMonth])
 
   const isLoading = tasksLoading || projectsLoading
+  const dataFailed = tasksFailed || projectsFailed
 
-  if (!currentMonth || isLoading) {
+  // Ошибка запроса важнее того, что месяц ещё не известен: сетка не построена,
+  // а «Загрузка календаря...» на весь экран убеждала пользователя в обратном.
+  if (!dataFailed && (!currentMonth || isLoading)) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка календаря...</div>
   }
 
   const today = new Date()
-  const monthEvents = events.filter((event) => isSameMonth(event.date, currentMonth))
+  const monthEvents = currentMonth ? events.filter((event) => isSameMonth(event.date, currentMonth)) : []
 
   return (
     <div className="space-y-6">
@@ -95,7 +99,9 @@ export default function CalendarPage() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Календарь</h1>
           <p className="text-muted-foreground">
-            Задачи и дедлайны проектов · событий в месяце: {monthEvents.length}
+            {dataFailed
+              ? "Задачи и дедлайны проектов"
+              : `Задачи и дедлайны проектов · событий в месяце: ${monthEvents.length}`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -115,7 +121,7 @@ export default function CalendarPage() {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 capitalize">
             <CalendarDays className="h-5 w-5" />
-            {format(currentMonth, "LLLL yyyy", { locale: ru })}
+            {currentMonth ? format(currentMonth, "LLLL yyyy", { locale: ru }) : "—"}
           </CardTitle>
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span className="flex items-center gap-1">
@@ -146,14 +152,17 @@ export default function CalendarPage() {
             ))}
           </div>
 
-          {isLoading ? (
-            <div className="py-10 text-center text-sm text-muted-foreground">Загрузка календаря...</div>
+          {dataFailed ? (
+            <div className="space-y-2">
+              {tasksFailed && <QueryError subject="задачи" onRetry={refetchTasks} />}
+              {projectsFailed && <QueryError subject="проекты" onRetry={refetchProjects} />}
+            </div>
           ) : (
             <div className="grid grid-cols-7 gap-2">
               {days.map((day) => {
                 const dayEvents = events.filter((event) => isSameDay(event.date, day))
                 const isToday = isSameDay(day, today)
-                const inMonth = isSameMonth(day, currentMonth)
+                const inMonth = currentMonth ? isSameMonth(day, currentMonth) : false
 
                 return (
                   <div
@@ -178,7 +187,13 @@ export default function CalendarPage() {
                           key={event.id}
                           href={event.href}
                           className={`flex items-start gap-1 rounded px-1 py-0.5 text-[11px] leading-tight hover:bg-accent ${
-                            event.kind === "task" ? "text-primary" : "text-chart-4"
+                            // --chart-4 как ТЕКСТ запрещён (см. SOFT_WAIT_BADGE в
+                            // lib/labels.ts): на бумажной ячейке замера 11px дал
+                            // 2.11:1 при норме 4.5 — axe подсветил это как
+                            // color-contrast×2 serious. Янтарь из той же пары, что
+                            // priorityToneClass(HIGH): на этой ячейке 4.70 в светлой
+                            // и 13.43 в тёмной теме, axe чист (замер — после фикса).
+                            event.kind === "task" ? "text-primary" : "text-amber-700 dark:text-amber-300"
                           }`}
                           title={`${event.title} · ${event.status}`}
                         >

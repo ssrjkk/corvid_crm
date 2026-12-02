@@ -1,10 +1,11 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { RecordCardTitle } from "@/components/record-card-title"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -18,7 +19,7 @@ import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
 import { downloadCsv } from "@/lib/csv"
-import { projectStatusLabels } from "@/lib/labels"
+import { projectStatusLabels, dateOnlyAnchor, isoDateOnly, isoLocalDay } from "@/lib/labels"
 
 export default function ProjectsPage() {
   const { canWrite } = usePermissions()
@@ -32,8 +33,8 @@ export default function ProjectsPage() {
   const [deadlineTo, setDeadlineTo] = useState("")
   
   const utils = trpc.useUtils()
-  const { data: projects, isLoading } = trpc.projects.getAll.useQuery()
-  const { data: deals } = trpc.deals.getAll.useQuery()
+  const { data: projects, isLoading, isError, refetch } = trpc.projects.getAll.useQuery()
+  const { data: deals, isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery()
   const createProject = trpc.projects.create.useMutation({
     onSuccess: () => {
       utils.projects.getAll.invalidate()
@@ -65,14 +66,13 @@ export default function ProjectsPage() {
     return projects?.filter((project) => {
       if (statusFilter !== "ALL" && project.status !== statusFilter) return false
       if (deadlineFrom || deadlineTo) {
-        if (!project.deadline) return false
-        const projectDeadline = new Date(project.deadline)
-        if (deadlineFrom && projectDeadline < new Date(deadlineFrom)) return false
-        if (deadlineTo) {
-          const end = new Date(deadlineTo)
-          end.setHours(23, 59, 59, 999)
-          if (projectDeadline > end) return false
-        }
+        // «гггг-мм-дд» сравниваются лексикочески = хронологически; сравнение
+        // мгновенных значений с локальной полуночью съедает сутки в зонах
+        // западнее UTC и тащит в выборку день «по».
+        const deadline = isoDateOnly(project.deadline)
+        if (!deadline) return false
+        if (deadlineFrom && deadline < deadlineFrom) return false
+        if (deadlineTo && deadline > deadlineTo) return false
       }
       return true
     })
@@ -98,10 +98,10 @@ export default function ProjectsPage() {
         project.name,
         projectStatusLabels[project.status] ?? project.status,
         project.deal?.title ?? "",
-        project.startDate ? new Date(project.startDate).toISOString().slice(0, 10) : "",
-        project.deadline ? new Date(project.deadline).toISOString().slice(0, 10) : "",
+        isoDateOnly(project.startDate),
+        isoDateOnly(project.deadline),
         project._count?.tasks ?? 0,
-        new Date(project.createdAt).toISOString().slice(0, 10),
+        isoLocalDay(project.createdAt),
       ]),
     ])
     toast.success("CSV экспортирован")
@@ -121,7 +121,7 @@ export default function ProjectsPage() {
           </Button>
           <FilterSheet activeCount={activeFilterCount} onReset={resetFilters}>
             <div className="grid gap-2">
-              <Label>Статус</Label>
+              <Label htmlFor="projects-status-filter">Статус</Label>
               <Select
                 value={statusFilter}
                 onValueChange={(next: string) => setStatusFilter(next)}
@@ -135,7 +135,7 @@ export default function ProjectsPage() {
                   CANCELLED: "Отменён",
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="projects-status-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -196,7 +196,7 @@ export default function ProjectsPage() {
                     required
                     items={Object.fromEntries((deals ?? []).map((deal) => [deal.id, deal.title]))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="deal">
                       <SelectValue placeholder="Выберите сделку" />
                     </SelectTrigger>
                     <SelectContent>
@@ -207,6 +207,13 @@ export default function ProjectsPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {dealsFailed && (
+                    <QueryError
+                      subject="сделки"
+                      detail="Без списка сделок проект создать нельзя — повторите загрузку."
+                      onRetry={refetchDeals}
+                    />
+                  )}
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="description">Описание</Label>
@@ -230,6 +237,8 @@ export default function ProjectsPage() {
 
       {isLoading ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Загрузка…</p>
+      ) : isError ? (
+        <QueryError subject="проекты" onRetry={refetch} />
       ) : (
         <>
           {filteredProjects?.length === 0 && (
@@ -241,24 +250,23 @@ export default function ProjectsPage() {
           )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {filteredProjects?.map((project) => (
-            <Card key={project.id} className="transition-colors hover:border-primary/40">
+            <Card key={project.id} className="min-w-0 transition-colors hover:border-primary/40">
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <CardTitle className="text-lg flex min-w-0 items-center gap-2">
-                    <FolderKanban className="h-5 w-5 shrink-0" />
-                    <Link href={`/projects/${project.id}`} className="min-w-0 break-words hover:underline">
-                      {project.name}
-                    </Link>
-                  </CardTitle>
+                  <RecordCardTitle
+                    text={project.name}
+                    href={`/projects/${project.id}`}
+                    icon={<FolderKanban className="mt-0.5 h-5 w-5 shrink-0" />}
+                  />
                   <StatusBadge kind="project" status={project.status} />
                 </div>
               </CardHeader>
-              <CardContent className="space-y-2">
+              <CardContent className="min-w-0 space-y-2">
                 {project.description && (
                   <p className="text-sm text-muted-foreground line-clamp-2">{project.description}</p>
                 )}
                 {project.deal && (
-                  <div className="text-sm">
+                  <div className="text-sm [overflow-wrap:anywhere]">
                     <span className="text-muted-foreground">Сделка: </span>
                     {project.deal.title}
                   </div>
@@ -267,7 +275,7 @@ export default function ProjectsPage() {
                   {project.deadline && (
                     <div className="flex items-center gap-1">
                       <Calendar className="h-4 w-4" />
-                      {format(new Date(project.deadline), "dd MMM yyyy", { locale: ru })}
+                      {format(dateOnlyAnchor(project.deadline), "dd MMM yyyy", { locale: ru })}
                     </div>
                   )}
                 </div>

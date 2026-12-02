@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { alertDialog, deleteViaConfirm, openConfirm } from "./confirm-delete"
 
 /**
  * Регресс V33 «Кастомные поля компаний и контактов» на полном круге UI:
@@ -6,8 +7,9 @@ import { expect, test } from "@playwright/test"
  * значение читается на карточке сделки → всё удаляется (без сирот в dev.db).
  *
  * Самоочистка: try/finally удаляет сделку(и) и поле даже при падении ассертов —
- * dev.db остаётся таким, каким был до прогона. Удаления идут прямым мутациям
- * без confirm-диалога (админ-действия, подтверждение не предусмотрено).
+ * dev.db остаётся таким, каким был до прогона. Удаления идут через
+ * <ConfirmDelete>: клик открывает alertdialog, «Удалить» в нём исполняет мутацию
+ * (гейт e2e/destructive-confirm.spec.ts), поэтому чистка здесь — тоже два шага.
  * Логинов нет — сессия из setup-проекта (storageState), rate-limit не трогаем.
  *
  * Гонки V35 (исправлены):
@@ -37,14 +39,23 @@ async function deleteDeals(page: import("@playwright/test").Page) {
   })
   while (await cards.count()) {
     const before = await cards.count()
-    await cards.first().getByRole("button", { name: "Удалить" }).click()
+    // acceptConfirm→toHaveCount(0) здесь не подходит: карточек с таким маркером
+    // их прошлого упавшего прогона может быть несколько, ждём exactly -1.
+    await openConfirm(
+      page,
+      cards.first().getByRole("button", { name: `Удалить сделку ${DEAL_TITLE}` }),
+      /Удалить сделку\?/,
+      cards.first(),
+    )
+    await alertDialog(page).getByRole("button", { name: "Удалить", exact: true }).click()
+    await expect(alertDialog(page)).toHaveCount(0)
     await expect(cards).toHaveCount(before - 1)
   }
 }
 
 async function deleteField(page: import("@playwright/test").Page) {
   const fieldsCard = page.locator('[data-slot="card"]').filter({ hasText: "Поля (Сделки)" })
-  const removeField = fieldsCard.getByRole("button", { name: `Удалить ${FIELD_LABEL}` })
+  const removeField = fieldsCard.getByRole("button", { name: `Удалить поле «${FIELD_LABEL}»` })
   // Маркер загрузки: empty-state полей или строка любого загруженного поля
   // (у строки есть кнопка «Изменить …»).
   const anyFieldRow = fieldsCard.getByRole("button", { name: /^Изменить / }).first()
@@ -52,8 +63,15 @@ async function deleteField(page: import("@playwright/test").Page) {
     timeout: 15_000,
   })
   if (await removeField.count()) {
-    await removeField.click()
-    await expect(removeField).toHaveCount(0)
+    // Survivor — DOM-локатор (текст подписи в строке), а не сама role-кнопка:
+    // при открытом диалоге фон скрыт от дерева доступности, и getByRole вернул
+    // бы 0 совпадений, что выглядит как «поле удалилось с одного клика».
+    await deleteViaConfirm(
+      page,
+      removeField,
+      /Удалить поле\?/,
+      fieldsCard.getByText(FIELD_LABEL, { exact: true }),
+    )
   }
 }
 
@@ -69,13 +87,18 @@ test.describe("Кастомные поля: полный круг через UI"
       await deleteField(page)
 
       // 2. Создаём поле типа Число: имя → селектор типа (показывает «Текст») → «Число».
+      // Счётчик относительный: в параллельном destructive-проекте живёт своё
+      // поле, и абсолютная «1» зависела бы от порядка прогонов.
+      const fieldsCard = page.locator('[data-slot="card"]').filter({ hasText: "Поля (Сделки)" })
+      const fieldRows = fieldsCard.getByRole("button", { name: /^Изменить / })
+      const fieldsBefore = await fieldRows.count()
       await page.locator("#field-name").fill(FIELD_LABEL)
       const typeForm = page.locator("form").filter({ hasText: "Добавить поле" })
       await typeForm.getByRole("combobox").click()
       await page.getByRole("option", { name: "Число" }).click()
       await page.getByRole("button", { name: "Добавить поле" }).click()
-      await expect(page.getByText("Поля (Сделки): 1")).toBeVisible()
-      await expect(page.getByRole("button", { name: `Удалить ${FIELD_LABEL}` })).toBeVisible()
+      await expect(fieldRows).toHaveCount(fieldsBefore + 1)
+      await expect(page.getByRole("button", { name: `Удалить поле «${FIELD_LABEL}»` })).toBeVisible()
 
       // 3. Сделка с заполненным кастомным полем.
       await page.goto("/deals")

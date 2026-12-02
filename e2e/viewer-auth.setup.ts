@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 
 /**
  * Auth-setup для роли VIEWER: один логин на весь сьют → e2e/.auth-viewer.json.
- * Аккаунт создаётся `npm run db:seed-roles` (см. scripts/seed-viewer.mjs).
+ * Аккаунт создаёт `npm run db:seed-demo` (scripts/seed-demo.mjs, роль VIEWER).
  * Два логина на сьют (setup + setup-viewer) укладываются в rate-limit
  * better-auth (3 запроса к /sign-in* за 10 секунд).
  */

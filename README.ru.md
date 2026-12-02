@@ -44,6 +44,7 @@
 |  **Проекты** | привязка к сделке 1:1 (уровень БД), статусы |
 |  **Активности** | звонки, письма, встречи, заметки — по сделкам, контактам, компаниям |
 |  **Настройки** | шаблоны бизнеса (этапы + поля в один клик), этапы воронки, кастомные поля |
+|  **Заявки из Verso** | `POST /api/webhooks/verso`: HMAC-подпись по точному телу, идемпотентность по `sourceEventId` (уникальный индекс, гонка → `duplicate`, а не 500), заявки читаются на `/leads` со сменой статуса, Telegram-алерт голым fetch без разметки; активность с исходом уведомления пишется только при сбое доставки (SKIPPED/FAILED), при успехе — никакой записи |
 |  **⌘K** | командная палитра: навигация + глобальный поиск по сделкам, контактам, счетам |
 |  **Темы** | светлая и тёмная из oklch-токенов, переключатель в сайдбаре |
 |  **Роли** | ADMIN / MANAGER / VIEWER — зритель только читает (проверено матрицей тестов) |
@@ -62,30 +63,70 @@ npm install
 
 npx prisma migrate dev
 npm run dev          # → http://localhost:3000 (в другом терминале:)
-npm run db:seed-demo # демо-аккаунты (test@corvid.dev / viewer@corvid.dev, оба Test12345!) + демо-данные: этапы воронки, сделка, счёт INV-0001 (идемпотентно, трогает только пустые таблицы)
+npm run db:seed-demo # демо-аккаунты (test@corvid.dev / viewer@corvid.dev, оба Test12345!) + демо-данные: этапы воронки, сделка, счёт INV-0001, заявка для /leads (идемпотентно, трогает только пустые таблицы)
 ```
 
-Первый зарегистрированный через `/sign-up` пользователь получает роль ADMIN.
-Для e2e нужны запущенный `npm run start` и демо-аккаунты: `npm run db:seed-demo`
+Регистрация — это бутстрап установки, а не постоянная дверь: пока в базе нет ни
+одного пользователя, `/sign-up` открыт и первый аккаунт получает роль ADMIN
+(default `role` в `prisma/schema.prisma`). С появлением первого пользователя
+регистрация закрывается: API отвечает `403` с кодом `SIGN_UP_CLOSED`, а форма
+показывает русский тост «Регистрация закрыта: владелец в системе уже есть».
+Причина: corvid однопользовательский — ни одна tRPC-процедура не фильтрует
+данные по автору, поэтому второй аккаунт видел бы все сделки, счета и контакты
+первого. Дальнейшие аккаунты заводятся только на стороне базы
+(`npm run db:seed-demo` пишет строки напрямую через Prisma).
+Для e2e нужен собранный `.next`: под `CI=true` Playwright сам поднимает прод-сервер
+(`npm run start -- -p $E2E_PORT`, `reuseExistingServer: false` в `playwright.config.ts`),
+без CI — ожидается уже запущенный `npm run start`. Демо-аккаунты: `npm run db:seed-demo`
 сеет ОБА аккаунта идемпотентно (админ test@corvid.dev и зритель viewer@corvid.dev) — оба `Test12345!`.
 
-## Качество: 200 vitest + 23 e2e, всё зелёное
+## Качество: 410 vitest + 55 e2e, всё зелёное
+
+- **Vitest:** 50 файлов / 410 тестов
+- **tRPC:** 13 роутеров / 56 процедур
+- **Playwright:** 9 файлов (7 специй + 2 setup) / 55 тестов
+
+Строки выше — под гейтом `tests/unit/docs-counters.test.ts` (он же сверяет
+счётчики и список e2e-проектов в `.agents/skills/corvid-design/SKILL.md`, числа прав
+из раздела «Безопасность» — с массивами `tests/server/procedure-matrix.test.ts`,
+лимиты — 256 KiB, 5 МБ, «тест шлёт 1 МБ», `BACKUP_KEEP`, `≥32 символов` для
+`BETTER_AUTH_SECRET` и rate-limit better-auth — с константами кода и `dist` пакета,
+порог «Node 20.9+» — с `engines` установленного next, a11y-числа отдельного прогона —
+с живым `playwright test --list`, мажоры стека — с `package.json`, порядок гейтов
+конвейера — с `.github/workflows/ci.yml`, а список роутеров, обязанных брать схемы
+ввода из `validation.ts`, — обходом `src/server/routers`; все перечисленные
+поверхности — README,
+дизайн-скилл, `docs/index.html` и лендинг — проверяются одними и теми же детекторами:
+названное число обязано равняться замеру; у `PROMPT.md` свои правила: движущиеся
+счётчики тестов оттуда убраны, а два структурных числа — сколько процедур `getAll`
+и на скольких страницах живёт a11y-проект — сверяются с живым `appRouter` и целями
+`e2e/a11y.spec.ts`. Роутеры и процедуры берутся из живого `appRouter._def`,
+файлы — обходом `tests/` и `e2e/`. То, что нельзя измерить без собранного
+приложения — покрытие чанков `integrity=sha256` и число inline-скриптов гидрации,
+обосновывающее `'unsafe-inline'`, — сверяет с живым прогоном той же сборки
+`e2e/crm.spec.ts`. Число тестов статически не считается (часть кейсов генерируется
+циклами) и сверяется со строкой итога свежего прогона.
 
 ```bash
-npm test        # Vitest: 200 тестов — вся чистая логика + ВСЕ 13 tRPC-роутеров на изолированной test.db, матрица ролей, русские тосты, money-арифметика, гонка номеров счетов, сводка дашборда, ротация бэкапов, мультивалютные сводки, схемы ввода (V31), кастомные поля сделок (V32) и компаний/контактов (V33: общий resolver, FK-каскад, полная замена), шаблоны бизнеса (V36: роли, идемпотентность, порядок, ноль фейковых сущностей)
+npm test        # Vitest: вся чистая логика + все 13 tRPC-роутеров на изолированной test.db, матрица ролей и матрица прав на всех процедурах appRouter, русские тосты, money-арифметика, гонка номеров счетов, сводка дашборда, ротация бэкапов, мультивалютные сводки, схемы ввода (V31), кастомные поля сделок (V32) и компаний/контактов (V33: общий resolver, FK-каскад, полная замена), шаблоны бизнеса (V36: роли, идемпотентность, порядок, ноль фейковых сущностей), приём заявок из verso (подпись, replay/будущий ts, чужой секрет, тело больше 256 KiB (тест шлёт 1 МБ), глубокий JSON, ×10 дублей и гонка, SQL-инъекция, XSS как данные, исходник без HTML-sink), роутер заявок leads.getAll/setStatus (чтение со связями, FORBIDDEN для VIEWER), подписи полей и имена icon-only кнопок по всем .tsx)
 npm run lint    # ESLint: 0 ошибок, 0 варнингов
 npx tsc --noEmit # TypeScript: 0 ошибок
 npm audit       # 0 high/critical (этот же гейт стоит в CI)
 npm run build   # Next.js 16 production-сборка: prerender ловит то, что dev прощает
-npm run e2e     # Playwright (23): setup-логины (админ + VIEWER), лендинг, OG-мета и robots.txt, 307-защита, неверный пароль→тост, security-заголовки и CSP, счета, печать, кастомные поля (полный круг), read-only матрица VIEWER, a11y настроек, мобильное меню (360px)
-npx playwright test --project=a11y  # axe-core a11y-аудит (6): WCAG 2 A/AA, serious/critical = 0 на лендинге, входе, 404, дашборде, счетах, настройках
+npm run e2e     # Playwright (55, включая 9 тестов a11y-проекта): setup-логины (админ + VIEWER), лендинг, OG-мета и robots.txt, 307-защита, неверный пароль→тост, security-заголовки и CSP, счета, печать, кастомные поля (полный круг), read-only матрица VIEWER, состояния ошибок запросов, мобильное меню (360px), подтверждения разрушительных действий, подписи всех видимых select в живом DOM, ⌘K-палитра (возврат фокуса на открывший элемент, Ctrl+K на русской раскладке, live-объявление числа результатов и правдивый текст при сбое данных), неделимый заголовок карточки остаётся в своей колонке (#180/#169), на 390px содержательная ссылка не режется многоточием без title и не ниже 44px, а страница не уходит в горизонтальный скролл (#168), статус и этап на карточке различимы, а адреса набраны моноширинным (#169), заявки из verso видны на /leads и статус меняется с экрана (#179)
+npx playwright test --project=a11y  # те же 9 a11y-тестов + 1 setup-логин = 10 тестов отдельным прогоном: axe-core, WCAG 2 A/AA, serious/critical = 0 на лендинге, входе, 404, дашборде, счетах, доске задач, воронке, заявках, настройках
 ```
 
-- CI гоняет ВСЁ: audit (`high/critical = 0`) → drift guard (`npm run db:check` — схема обязана соответствовать миграциям, иначе красный) → test → typegen → tsc → lint → **build ДО e2e** (webServer в e2e стартует собранный `.next`) → полный e2e (Playwright сам поднимает сервер через webServer, `CI=true`); новый пуш отменяет устаревший прогон ветки.
+- CI гоняет ВСЁ: audit (`high/critical = 0`) → drift guard (`npm run db:check` — схема обязана соответствовать миграциям, иначе красный) → test → сверка счётчика (`node scripts/check-test-count.mjs vitest.log` — число тестов в README обязано совпадать со строкой итога прогона; неразобранный лог = exit 2, а не зелёный) → typegen → tsc → lint → **build ДО e2e** (webServer в e2e стартует собранный `.next`) → полный e2e (Playwright сам поднимает сервер через webServer, `CI=true`); новый пуш отменяет устаревший прогон ветки.
 - Один логин на роль в e2e (setup-проекты + shared storage): дефолтный rate-limit better-auth — max 3 запроса к `/sign-in*` за 10 секунд.
 - CSV-инъекции нейтрализуются (`'`-префикс, CWE-1236), импорт ограничен 5 МБ.
 - Без `BETTER_AUTH_SECRET` production-сборка падает сразу (fail-closed), а не раздаёт forgeable-сессии.
-- Удаление любых сущностей — только ADMIN (проверено тестами на всех роутерах); security-заголовки (X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) проверяются e2e-тестом.
+- Удаление любых сущностей — только ADMIN: `tests/server/procedure-matrix.test.ts` обходит
+  все 56 процедур живого `appRouter._def` и требует `FORBIDDEN` для MANAGER на каждой
+  из 9 delete-процедур (`activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete`
+  + `pipeline.deleteStage`) и на всём 17-процедурном админ-контуре; `tests/server/access.test.ts`
+  держит то же на уровне поведения (создание/редактирование доступны MANAGER).
+  Security-заголовки (X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) проверяются e2e-тестом.
 
 ## Данные и бэкапы
 
@@ -115,12 +156,12 @@ Next.js 16 (App Router, Cache Components, Partial Prerender) · React 19 · Type
 
 ## Безопасность
 
-- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`, проверены тестами на всех 11 роутерах и e2e под ролью VIEWER).
-- **Заголовки** (проверяются e2e-тестом): `Content-Security-Policy` (script-src self, SRI-хеши на чанках — experimental `sri`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation выключены).
+- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`). Граница снимается с живого `appRouter._def`: `tests/server/procedure-matrix.test.ts` перебирает все 56 процедур и требует `UNAUTHORIZED` без сессии, `FORBIDDEN` для VIEWER на каждой мутации и `FORBIDDEN` для MANAGER на всех 17 админ-процедурах (9 delete-процедур — `activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete` + `pipeline.deleteStage`, плюс `customFields.create/update/reorder`, `pipeline.createStage/updateStage/reorderStages/initDefault`, `presets.applyPreset`); список зафиксирован поимённо, поэтому понижение процедуры в правах ломает тест. Под ролью VIEWER то же проверено e2e.
+- **Заголовки** (e2e сверяет живой `Content-Security-Policy` с строкой `CSP_HEADER` из `next.config` равенством, а не подстрокой): `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests`. `'unsafe-inline'` в `script-src` — сознательный fallback, а не забывчивость: nonce-режим требует динамического рендера всех страниц и несовместим с Cache Components/PPR (проект статический + partial prerender), а inline-скрипты гидрации в HTML есть — замер 01.12.2026: 16 на `/dashboard` и 19 на `/`, и оба числа под той же e2e-проверкой сборки; `unsafe-eval` в production-заголовке нет, это отдельная проверка теста. Experimental `sri` ставит `integrity=sha256` не на все чанки: измерено 6 из 21 тега `<script src>` на `/dashboard` и 6 из 15 на `/`, у таблиц стилей — 0 из 1; эти же пары чисел e2e сверяет с живым замером этой же сборки — сдвинулась сборка, красным станет тест, а не документация; все чанки приходят с того же origin, который уже разрешён `script-src 'self'`, поэтому SRI здесь — усиление цепочки поставки, а не граница выполнения. Равно проверяются `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation выключены).
 - **Секрет**: без `BETTER_AUTH_SECRET` в production процесс падает при старте (fail-closed), поддельные сессии невозможны.
 - **CSV**: инъекции формул (`= + - @ Tab CR`, CWE-1236) нейтрализуются префиксом `'`; импорт ограничен 5 МБ.
 - **Русский интерфейс ошибок**: локаль zod (русская), читаемое сообщение вместо JSON от tRPC, маппинг кодов better-auth — сырые английские тексты до пользователя не доходят (проверено e2e).
-- **Аудит зависимостей**: 0 уязвимостей — и `npm audit`, и `npm audit --omit=dev` (проверено 19.11.2026). Прежний high по picomatch (CVE-2026-112366) оказался ложным: 18.11.2026 совет отозван как «not a security issue», алерт снят реестром без изменения зависимостей. Откат vitest через `npm audit fix --force` не нужен и запрещён.
+- **Аудит зависимостей**: 0 уязвимостей — и `npm audit`, и `npm audit --omit=dev` (проверено 01.12.2026 — оба по 0). Прежний high по picomatch (CVE-2026-112366) оказался ложным: 18.11.2026 совет отозван как «not a security issue», алерт снят реестром без изменения зависимостей. Откат vitest через `npm audit fix --force` не нужен и запрещён.
 
 ## Деплой
 

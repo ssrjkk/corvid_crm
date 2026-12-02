@@ -9,6 +9,8 @@ import {
   formatDate,
   formatMoney,
   invoiceBadge,
+  leadBadge,
+  leadStatusLabels,
   projectBadge,
   priorityToneClass,
   taskBadge,
@@ -45,6 +47,26 @@ describe("status badge mapping (единый источник)", () => {
     expect(taskBadge("REVIEW").className).toBe(SOFT_WAIT_BADGE)
     expect(taskBadge("CANCELLED").className).toBe(SOFT_ERROR_BADGE)
     expect(taskBadge("TODO")).toEqual({ label: "К выполнению", className: "" })
+  })
+
+  it("lead: CONVERTED успех, QUALIFIED в работе, LOST ошибка, NEW нейтраль", () => {
+    expect(leadBadge("CONVERTED")).toEqual({
+      label: "Конвертирована",
+      className: SOFT_SUCCESS_BADGE,
+    })
+    expect(leadBadge("QUALIFIED")).toEqual({
+      label: "Квалифицирована",
+      className: SOFT_WORK_BADGE,
+    })
+    expect(leadBadge("LOST")).toEqual({ label: "Отклонена", className: SOFT_ERROR_BADGE })
+    expect(leadBadge("NEW")).toEqual({ label: "Новая", className: "" })
+    expect(leadBadge("NOPE")).toEqual({ label: "NOPE", className: "" })
+  })
+
+  it("leadStatusLabels покрывает весь LeadStatus без пропусков", () => {
+    const statuses = ["NEW", "QUALIFIED", "CONVERTED", "LOST"] as const
+    for (const s of statuses) expect(leadStatusLabels[s]).toBeTruthy()
+    expect(Object.keys(leadStatusLabels)).toHaveLength(statuses.length)
   })
 
   it("priorityToneClass: URGENT destructive, HIGH янтарь, остальное muted", () => {

@@ -1,3 +1,6 @@
+import { format } from "date-fns"
+import { ru } from "date-fns/locale"
+
 export const dealStatusLabels: Record<string, string> = {
   OPEN: "Открыта",
   WON: "Выиграна",
@@ -37,6 +40,13 @@ export const activityTypeLabels: Record<string, string> = {
   OTHER: "Другое",
 }
 
+export const leadStatusLabels: Record<string, string> = {
+  NEW: "Новая",
+  QUALIFIED: "Квалифицирована",
+  CONVERTED: "Конвертирована",
+  LOST: "Отклонена",
+}
+
 export function formatDate(value?: Date | string | null) {
   if (!value) return "—"
   const date = new Date(value)
@@ -47,6 +57,149 @@ export function formatDate(value?: Date | string | null) {
     month: "2-digit",
     year: "numeric",
   }).format(date)
+}
+
+function two(value: number) {
+  return String(value).padStart(2, "0")
+}
+
+/**
+ * Date-only поля (срок задачи, дедлайн и старт проекта, срок оплаты счёта)
+ * приходят из <input type="date"> и лежат в базе как полночь UTC, то есть их
+ * календарный день задан В ГРИНВИЧЕ. Локальное чтение такого мгновенного
+ * значения съедает сутки на запад от UTC: дедлайн «05.12» показывается как
+ * «04.12», хотя та же строка в форме и в CSV остаётся «2026-12-05».
+ * Якорь — полдень ЛОКАЛЬНОЙ зоны на каноническом дне: любой локальный
+ * форматёр (Intl, date-fns) попадёт в тот же день в любом смещении.
+ */
+export function dateOnlyAnchor(value: Date | string): Date {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return date
+  return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12)
+}
+
+/** Date-only поле в экранном виде «дд.мм.гггг». */
+export function formatDateOnly(value?: Date | string | null) {
+  if (!value) return "—"
+  const anchor = dateOnlyAnchor(value)
+  return Number.isNaN(anchor.getTime()) ? "—" : formatDate(anchor)
+}
+
+/** Date-only поле для CSV и <input type="date">: «гггг-мм-дд» канонического дня. */
+export function isoDateOnly(value?: Date | string | null) {
+  if (!value) return ""
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`
+}
+
+/**
+ * Метка времени (createdAt/updatedAt) для CSV: тот же календарный день, что
+ * пользователь видит на экране. UTC-сре́з даты режет день по Гринвичу, и записи,
+ * созданные с полуночи до ~03:00 по Москве, уезжают в «вчера».
+ */
+export function isoLocalDay(value?: Date | string | null) {
+  if (!value) return ""
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
+/**
+ * Фильтр «создана с … по …»: границы сравниваются с КАЛЕНДАРНЫМ ДНЁМ записи —
+ * ровно с тем числом, что печатают экран и CSV (isoLocalDay). Сравнение
+ * мгновенных значений с `new Date("ГГГГ-ММ-ДД")` ставило границу «с» на полночь
+ * UTC, а границу «по» — на локальный конец суток: две границы в разных поясах
+ * теряли утренние записи дня «с» в UTC+3 и пропускали чужие в западных поясах
+ * (проверено гейтом W4 на трёх зонах).
+ *
+ * Пустая граница = диапазон не ограничен с этой стороны.
+ */
+export function dayInRange(day: string, from = "", to = "") {
+  if (from && day < from) return false
+  if (to && day > to) return false
+  return true
+}
+
+/**
+ * Календарный месяц мгновенного значения В ПОЯСРЕ ЗРИТЕЛЯ: «ГГГГ-ММ».
+ *
+ * `toISOString().slice(0, 7)` режет месяц по Гринвичу: сделка, закрытая
+ * 31.12 23:00Z, на карточке (formatDate — локальная дата браузера) читается
+ * как «Закрыта: 01.01.2027», а на графике выручки уезжала в декабрь. Пояс
+ * приходит от клиента так же, как день в getTaskWidgets (W3): сервер своего
+ * пояса за зрителя не знает.
+ */
+const monthFormatters = new Map<string, Intl.DateTimeFormat>()
+
+export function monthKeyInZone(value: Date | string, timeZone = "UTC") {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  let format = monthFormatters.get(timeZone)
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit" })
+    // Название пояса приходит из запроса: кэш обязан иметь потолок, иначе
+    // набор произвольных строк разрастается в памяти процесса.
+    if (monthFormatters.size > 64) monthFormatters.clear()
+    monthFormatters.set(timeZone, format)
+  }
+  const parts = format.formatToParts(date)
+  const year = parts.find((part) => part.type === "year")?.value ?? ""
+  const month = (parts.find((part) => part.type === "month")?.value ?? "").padStart(2, "0")
+  return `${year}-${month}`
+}
+
+const MONTH_KEY = /^(\d{4})-(\d{2})$/
+
+function monthIndex(key: string) {
+  const parts = MONTH_KEY.exec(key)
+  if (!parts) return null
+  const year = Number(parts[1])
+  const month = Number(parts[2])
+  if (month < 1 || month > 12) return null
+  return year * 12 + (month - 1)
+}
+
+/**
+ * Все месяцы от «ГГГГ-ММ» до «ГГГГ-ММ» включительно — чтобы ось графика была
+ * непрерывной: без нулевого месяца линия тянет январь прямо в март, и «в
+ * феврале выручки не было» становится невидимым (тот же класс молчаливого
+ * усечения, что у списка задач без сноски — W3).
+ *
+ * Потолок — 240 месяцев: закрытые даты приходят из базы, и один выдуманный год
+ * не должен превращать ось в десятитысячный массив; за потолком возвращается
+ * пустой список, то есть остаётся только то, что реально есть в данных.
+ */
+export function monthRange(from: string, to: string, cap = 240): string[] {
+  const start = monthIndex(from)
+  const end = monthIndex(to)
+  if (start === null || end === null || end < start || end - start + 1 > cap) return []
+  const keys: string[] = []
+  for (let index = start; index <= end; index++) {
+    keys.push(`${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`)
+  }
+  return keys
+}
+
+/** Ключ месяца «ГГГГ-ММ» в экранном виде: «нояб. 2026». Битый ключ — прочерк. */
+export function formatMonthLabel(month?: string | null) {
+  if (!month) return "—"
+  const parts = MONTH_KEY.exec(month)
+  if (!parts || monthIndex(month) === null) return "—"
+  return format(new Date(Number(parts[1]), Number(parts[2]) - 1, 1), "LLL yyyy", { locale: ru })
+}
+
+/**
+ * «Срок оплаты до 05.12» покрывает весь день 05.12, а не его полночь: счёт
+ * просрочен, только когда канонический день закончился.
+ */
+export function isPastDateOnly(value?: Date | string | null, at: Date = new Date()) {
+  if (!value) return false
+  const anchor = dateOnlyAnchor(value)
+  if (Number.isNaN(anchor.getTime())) return false
+  const endOfDay = new Date(anchor)
+  endOfDay.setHours(23, 59, 59, 999)
+  return endOfDay.getTime() < at.getTime()
 }
 
 export function formatMoney(value: unknown, currency = "RUB") {
@@ -149,4 +302,14 @@ export function taskBadge(status: string): BadgeSpec {
   if (status === "CANCELLED")
     return { label: taskStatusLabels.CANCELLED, className: SOFT_ERROR_BADGE }
   return { label: taskStatusLabels[status] ?? status, className: "" }
+}
+
+export function leadBadge(status: string): BadgeSpec {
+  if (status === "CONVERTED")
+    return { label: leadStatusLabels.CONVERTED, className: SOFT_SUCCESS_BADGE }
+  if (status === "QUALIFIED")
+    return { label: leadStatusLabels.QUALIFIED, className: SOFT_WORK_BADGE }
+  if (status === "LOST")
+    return { label: leadStatusLabels.LOST, className: SOFT_ERROR_BADGE }
+  return { label: leadStatusLabels[status] ?? status, className: "" }
 }

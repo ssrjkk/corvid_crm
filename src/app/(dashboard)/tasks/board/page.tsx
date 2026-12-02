@@ -17,12 +17,13 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-
 import { CSS } from "@dnd-kit/utilities"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { GripVertical } from "lucide-react"
-import { formatDate, priorityLabels, taskStatusLabels } from "@/lib/labels"
+import { formatDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
 import { usePermissions } from "@/lib/use-permissions"
 
 type Task = RouterOutputs["tasks"]["getAll"][number]
@@ -56,7 +57,7 @@ function TaskCardBody({ task }: { task: Task }) {
             {priorityLabels[task.priority] ?? task.priority}
           </Badge>
           {task.dueDate && (
-            <span className="text-xs text-muted-foreground">до {formatDate(task.dueDate)}</span>
+            <span className="text-xs text-muted-foreground">до {formatDateOnly(task.dueDate)}</span>
           )}
         </div>
         {(task.deal || task.project) && (
@@ -64,7 +65,8 @@ function TaskCardBody({ task }: { task: Task }) {
             {task.deal && (
               <Link
                 href={`/deals/${task.deal.id}`}
-                className="block truncate hover:underline"
+                title={task.deal.title}
+                className="block truncate hover:underline max-md:min-h-11 max-md:whitespace-normal"
                 onPointerDown={(event) => event.stopPropagation()}
               >
                 Сделка: {task.deal.title}
@@ -73,7 +75,8 @@ function TaskCardBody({ task }: { task: Task }) {
             {task.project && (
               <Link
                 href={`/projects/${task.project.id}`}
-                className="block truncate hover:underline"
+                title={task.project.name}
+                className="block truncate hover:underline max-md:min-h-11 max-md:whitespace-normal"
                 onPointerDown={(event) => event.stopPropagation()}
               >
                 Проект: {task.project.name}
@@ -154,7 +157,7 @@ function TaskColumn({
 export default function TasksBoardPage() {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: tasks, isLoading } = trpc.tasks.getAll.useQuery()
+  const { data: tasks, isLoading, isError, refetch } = trpc.tasks.getAll.useQuery()
 
   const updateStatus = trpc.tasks.updateStatus.useMutation({
     onMutate: async ({ id, status }) => {
@@ -207,6 +210,18 @@ export default function TasksBoardPage() {
 
   if (isLoading) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка задач...</div>
+  }
+
+  if (isError) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Доска задач</h1>
+          <p className="text-muted-foreground">Задачи не получены — это сбой запроса, а не пустая доска.</p>
+        </div>
+        <QueryError subject="задачи" onRetry={refetch} />
+      </div>
+    )
   }
 
   const activeTask = tasks?.find((task) => task.id === activeId)

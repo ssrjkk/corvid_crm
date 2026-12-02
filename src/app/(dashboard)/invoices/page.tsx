@@ -5,11 +5,13 @@ import Link from "next/link"
 import { Plus, ReceiptText, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import { usePermissions } from "@/lib/use-permissions"
-import { formatMoney } from "@/lib/labels"
+import { formatDateOnly, formatMoney, isPastDateOnly } from "@/lib/labels"
 import { sumByCurrency } from "@/lib/currency"
 import { invoiceTotal } from "@/lib/money"
 import { StatusBadge } from "@/components/status-badge"
+import { ConfirmDelete } from "@/components/confirm-delete"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -34,9 +36,16 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
   const [note, setNote] = useState("")
   const [items, setItems] = useState<ItemDraft[]>([{ ...emptyItem }])
 
-  const { data: companies = [] } = trpc.companies.getAll.useQuery()
-  const { data: contacts = [] } = trpc.contacts.getAll.useQuery()
-  const { data: deals = [] } = trpc.deals.getAll.useQuery()
+  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
+  const { data: contacts = [], isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery()
+  const { data: deals = [], isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery()
+  // Select-ы диалога пустые и при «нет данных», и при сбое запроса — второе
+  // надо отличать: без привязки счёт создастся кривым, а подсказки не будет.
+  const failedLookups = [
+    companiesFailed ? "компании" : null,
+    contactsFailed ? "контакты" : null,
+    dealsFailed ? "сделки" : null,
+  ].filter((value): value is string => value !== null)
 
   const total = items.reduce(
     (sum, item) => sum + (Number(item.qty) || 0) * (Number(item.price) || 0),
@@ -96,15 +105,27 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
             <DialogDescription>Номер присваивается автоматически (INV-0001…)</DialogDescription>
           </DialogHeader>
 
+          {failedLookups.length > 0 && (
+            <QueryError
+              subject="справочники"
+              detail={`Не загрузились: ${failedLookups.join(", ")}. Привязать счёт к ним не получится.`}
+              onRetry={() => {
+                refetchCompanies()
+                refetchContacts()
+                refetchDeals()
+              }}
+            />
+          )}
+
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="grid gap-2">
-              <Label>Компания</Label>
+              <Label htmlFor="invoice-company">Компания</Label>
               <Select
                 value={companyId}
                 onValueChange={(v: string) => setCompanyId(v)}
                 items={{ none: "Без компании", ...Object.fromEntries(companies.map((c) => [c.id, c.name])) }}
               >
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="invoice-company" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Без компании</SelectItem>
                   {companies.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
@@ -112,13 +133,13 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
               </Select>
             </div>
             <div className="grid gap-2">
-              <Label>Контакт</Label>
+              <Label htmlFor="invoice-contact">Контакт</Label>
               <Select
                 value={contactId}
                 onValueChange={(v: string) => setContactId(v)}
                 items={{ none: "Без контакта", ...Object.fromEntries(contacts.map((c) => [c.id, `${c.firstName} ${c.lastName}`])) }}
               >
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="invoice-contact" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Без контакта</SelectItem>
                   {contacts.map((c) => <SelectItem key={c.id} value={c.id}>{c.firstName} {c.lastName}</SelectItem>)}
@@ -126,13 +147,13 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
               </Select>
             </div>
             <div className="grid gap-2">
-              <Label>Сделка</Label>
+              <Label htmlFor="invoice-deal">Сделка</Label>
               <Select
                 value={dealId}
                 onValueChange={(v: string) => setDealId(v)}
                 items={{ none: "Без сделки", ...Object.fromEntries(deals.map((d) => [d.id, d.title])) }}
               >
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="invoice-deal" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Без сделки</SelectItem>
                   {deals.map((d) => <SelectItem key={d.id} value={d.id}>{d.title}</SelectItem>)}
@@ -142,41 +163,49 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
           </div>
 
           <div className="space-y-2">
-            <Label>Позиции счёта</Label>
-            {items.map((item, index) => (
-              <div
-                key={index}
-                className="grid gap-2 rounded-lg border p-2 sm:flex sm:items-center sm:border-0 sm:p-0"
-              >
-                <Input
-                  placeholder="Наименование работ"
-                  value={item.name}
-                  onChange={(e) => updateItem(index, { name: e.target.value })}
-                  className="sm:flex-1"
-                />
-                <div className="flex items-center gap-2">
+            {/* Не <label for=…>: «Позиции счёта» подписывает группу строк, а не
+                первое поле — иначе имя одной строки получает все поля сразу. */}
+            <Label id="invoice-items">Позиции счёта</Label>
+            <div className="space-y-2" role="group" aria-labelledby="invoice-items">
+              {items.map((item, index) => (
+                <div
+                  key={index}
+                  className="grid gap-2 rounded-lg border p-2 sm:flex sm:items-center sm:border-0 sm:p-0"
+                >
                   <Input
-                    type="number" min="0" step="0.01" placeholder="Кол-во"
-                    value={item.qty}
-                    onChange={(e) => updateItem(index, { qty: e.target.value })}
-                    className="w-20 sm:w-24"
+                    id={`invoice-line-item-${index}`}
+                    placeholder="Наименование работ"
+                    aria-label={`Наименование работ — позиция ${index + 1}`}
+                    value={item.name}
+                    onChange={(e) => updateItem(index, { name: e.target.value })}
+                    className="sm:flex-1"
                   />
-                  <Input
-                    type="number" min="0" step="0.01" placeholder="Цена"
-                    value={item.price}
-                    onChange={(e) => updateItem(index, { price: e.target.value })}
-                    className="min-w-0 flex-1 sm:w-32 sm:flex-none"
-                  />
-                  <Button
-                    type="button" variant="ghost" size="icon" aria-label="Удалить позицию"
-                    disabled={items.length === 1}
-                    onClick={() => setItems((current) => current.filter((_, i) => i !== index))}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="number" min="0" step="0.01" placeholder="Кол-во"
+                      aria-label={`Количество — позиция ${index + 1}`}
+                      value={item.qty}
+                      onChange={(e) => updateItem(index, { qty: e.target.value })}
+                      className="w-20 sm:w-24"
+                    />
+                    <Input
+                      type="number" min="0" step="0.01" placeholder="Цена"
+                      aria-label={`Цена — позиция ${index + 1}`}
+                      value={item.price}
+                      onChange={(e) => updateItem(index, { price: e.target.value })}
+                      className="min-w-0 flex-1 sm:w-32 sm:flex-none"
+                    />
+                    <Button
+                      type="button" variant="ghost" size="icon" aria-label={`Удалить позицию ${index + 1}`}
+                      disabled={items.length === 1}
+                      onClick={() => setItems((current) => current.filter((_, i) => i !== index))}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
             <Button type="button" variant="outline" size="sm" onClick={() => setItems((c) => [...c, { ...emptyItem }])}>
               <Plus className="mr-2 h-4 w-4" />
               Добавить позицию
@@ -185,17 +214,17 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="grid gap-2">
-              <Label>Срок оплаты</Label>
-              <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <Label htmlFor="invoice-due-date">Срок оплаты</Label>
+              <Input id="invoice-due-date" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
             </div>
             <div className="grid gap-2">
-              <Label>Валюта</Label>
+              <Label htmlFor="invoice-currency">Валюта</Label>
               <Select
                 value={currency}
                 onValueChange={(v: string) => setCurrency(v)}
                 items={{ RUB: "RUB", USD: "USD", EUR: "EUR" }}
               >
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="invoice-currency" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="RUB">RUB</SelectItem>
                   <SelectItem value="USD">USD</SelectItem>
@@ -211,8 +240,8 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
           </div>
 
           <div className="grid gap-2">
-            <Label>Комментарий</Label>
-            <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Условия оплаты, реквизиты…" />
+            <Label htmlFor="invoice-comment">Комментарий</Label>
+            <Textarea id="invoice-comment" value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Условия оплаты, реквизиты…" />
           </div>
 
           <DialogFooter>
@@ -228,7 +257,7 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
 
 export default function InvoicesPage() {
   const { canDelete } = usePermissions()
-  const { data: invoices, isLoading, refetch } = trpc.invoices.getAll.useQuery()
+  const { data: invoices, isLoading, isError, refetch } = trpc.invoices.getAll.useQuery()
   const updateStatus = trpc.invoices.updateStatus.useMutation({
     onSuccess: () => {
       refetch()
@@ -284,7 +313,7 @@ export default function InvoicesPage() {
     now === null
       ? []
       : list.filter(
-          (inv) => inv.status === "SENT" && inv.dueDate && new Date(inv.dueDate).getTime() < now
+          (inv) => inv.status === "SENT" && isPastDateOnly(inv.dueDate, new Date(now))
         )
 
   return (
@@ -337,6 +366,8 @@ export default function InvoicesPage() {
         <CardContent className="pt-6">
           {isLoading ? (
             <p className="text-sm text-muted-foreground">Загрузка счетов…</p>
+          ) : isError ? (
+            <QueryError subject="счета" onRetry={refetch} />
           ) : list.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               Счетов пока нет — создайте первый счёт кнопкой «Новый счёт»
@@ -348,20 +379,22 @@ export default function InvoicesPage() {
                 const isOverdue =
                   now !== null &&
                   inv.status === "SENT" &&
-                  !!inv.dueDate &&
-                  new Date(inv.dueDate).getTime() < now
+                  isPastDateOnly(inv.dueDate, new Date(now))
                 return (
                   <div
                     key={inv.id}
                     className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 ${isOverdue ? "border-destructive/30 bg-destructive/10" : ""}`}
                   >
                     <div className="min-w-0">
-                      <Link href={`/invoices/${inv.id}`} className="font-medium hover:underline">
+                      <Link
+                        href={`/invoices/${inv.id}`}
+                        className="font-medium [overflow-wrap:anywhere] hover:underline max-md:inline-block max-md:py-3"
+                      >
                         {inv.number}
                       </Link>
                       <div className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                         {inv.company?.name ?? inv.contact ? [inv.company?.name, inv.contact ? `${inv.contact.firstName} ${inv.contact.lastName ?? ""}`.trim() : null].filter(Boolean).join(" · ") : "Без клиента"}
-                        {inv.dueDate ? ` · до ${new Date(inv.dueDate).toLocaleDateString("ru-RU")}` : ""}
+                        {inv.dueDate ? ` · до ${formatDateOnly(inv.dueDate)}` : ""}
                       </div>
                     </div>
                     <div className="text-right font-semibold tabular-nums">{formatMoney(total, inv.currency)}</div>
@@ -378,12 +411,17 @@ export default function InvoicesPage() {
                         </Button>
                       )}
                       {canDelete && (
-                        <Button
-                          size="sm" variant="ghost" aria-label={`Удалить ${inv.number}`}
-                          onClick={() => remove.mutate({ id: inv.id })}
+                        <ConfirmDelete
+                          subject="счёт"
+                          name={inv.number}
+                          detail="Позиции счёта будут удалены вместе с ним."
+                          onConfirm={() => remove.mutate({ id: inv.id })}
+                          isPending={remove.isPending}
+                          size="icon"
+                          ariaLabel={`Удалить ${inv.number}`}
                         >
                           <Trash2 className="h-4 w-4" />
-                        </Button>
+                        </ConfirmDelete>
                       )}
                     </div>
                   </div>

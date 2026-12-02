@@ -58,6 +58,36 @@ export default defineConfig({
       },
     },
     {
+      // Гейт «ни одно удаление не срабатывает с одного клика». Свои записи и
+      // своя самоочистка, сессия та же — отдельных логинов нет.
+      name: "destructive",
+      testMatch: /(^|[\\/])destructive-confirm\.spec\.ts$/,
+      dependencies: ["setup"],
+      use: {
+        storageState: "e2e/.auth.json",
+      },
+    },
+    {
+      // Гейт ⌘K-палитры (#167): возврат фокуса, раскладка, live-объявления.
+      // Сессия та же, своих mutate-действий нет — только клавиатура и один
+      // заблокированный процедурный ответ.
+      name: "palette",
+      testMatch: /(^|[\\/])palette\.spec\.ts$/,
+      dependencies: ["setup"],
+      use: {
+        storageState: "e2e/.auth.json",
+      },
+    },
+    {
+      // Гейт подписей полей: живое дерево доступности, а не исходник.
+      name: "naming",
+      testMatch: /(^|[\\/])field-naming\.spec\.ts$/,
+      dependencies: ["setup"],
+      use: {
+        storageState: "e2e/.auth.json",
+      },
+    },
+    {
       name: "setup-viewer",
       testMatch: /(^|[\\/])viewer-auth\.setup\.ts$/,
     },

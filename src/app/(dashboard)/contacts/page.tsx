@@ -1,10 +1,11 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { RecordCardTitle } from "@/components/record-card-title"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -13,6 +14,7 @@ import { FilterSheet } from "@/components/filter-sheet"
 import { Plus, Mail, Phone, Download } from "lucide-react"
 import { toast } from "sonner"
 import { downloadCsv } from "@/lib/csv"
+import { dayInRange, isoLocalDay } from "@/lib/labels"
 import { ImportCsvButton } from "@/components/import-csv-button"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
@@ -30,8 +32,8 @@ export default function ContactsPage() {
   const [dateTo, setDateTo] = useState("")
   
   const utils = trpc.useUtils()
-  const { data: contacts, isLoading } = trpc.contacts.getAll.useQuery()
-  const { data: companies = [] } = trpc.companies.getAll.useQuery()
+  const { data: contacts, isLoading, isError, refetch } = trpc.contacts.getAll.useQuery()
+  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
   const createContact = trpc.contacts.create.useMutation({
     onSuccess: () => {
       utils.contacts.getAll.invalidate()
@@ -62,13 +64,7 @@ export default function ContactsPage() {
   const filteredContacts = useMemo(() => {
     return contacts?.filter((contact) => {
       if (companyFilter !== "ALL" && contact.companyId !== companyFilter) return false
-      const created = new Date(contact.createdAt)
-      if (dateFrom && created < new Date(dateFrom)) return false
-      if (dateTo) {
-        const end = new Date(dateTo)
-        end.setHours(23, 59, 59, 999)
-        if (created > end) return false
-      }
+      if (!dayInRange(isoLocalDay(contact.createdAt), dateFrom, dateTo)) return false
       return true
     })
   }, [contacts, companyFilter, dateFrom, dateTo])
@@ -95,7 +91,7 @@ export default function ContactsPage() {
         contact.phone ?? "",
         contact.position ?? "",
         contact.company?.name ?? "",
-        new Date(contact.createdAt).toISOString().slice(0, 10),
+        isoLocalDay(contact.createdAt),
       ]),
     ])
     toast.success("CSV экспортирован")
@@ -127,7 +123,7 @@ export default function ContactsPage() {
           />
           <FilterSheet activeCount={activeFilterCount} onReset={resetFilters}>
             <div className="grid gap-2">
-              <Label>Компания</Label>
+              <Label htmlFor="contacts-company-filter">Компания</Label>
               <Select
                 value={companyFilter}
                 onValueChange={(next: string) => setCompanyFilter(next)}
@@ -136,7 +132,7 @@ export default function ContactsPage() {
                   ...Object.fromEntries(companies.map((company) => [company.id, company.name])),
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="contacts-company-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -148,6 +144,13 @@ export default function ContactsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              {companiesFailed && (
+                <QueryError
+                  subject="компании"
+                  detail="Фильтр по компании пуст из-за сбоя запроса, а не потому что компаний нет."
+                  onRetry={refetchCompanies}
+                />
+              )}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
@@ -215,6 +218,8 @@ export default function ContactsPage() {
 
       {isLoading ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Загрузка…</p>
+      ) : isError ? (
+        <QueryError subject="контакты" onRetry={refetch} />
       ) : (
         <>
           {filteredContacts?.length === 0 && (
@@ -228,14 +233,10 @@ export default function ContactsPage() {
             {filteredContacts?.map((contact) => (
             <Card key={contact.id} className="min-w-0">
               <CardHeader className="min-w-0">
-                <CardTitle className="min-w-0 text-lg">
-                  <Link
-                    href={`/contacts/${contact.id}`}
-                    className="block min-w-0 [overflow-wrap:anywhere] hover:underline"
-                  >
-                    {contact.firstName} {contact.lastName}
-                  </Link>
-                </CardTitle>
+                <RecordCardTitle
+                  text={[contact.firstName, contact.lastName].filter(Boolean).join(" ")}
+                  href={`/contacts/${contact.id}`}
+                />
                 {contact.position && (
                   <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                     {contact.position}

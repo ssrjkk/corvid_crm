@@ -139,6 +139,49 @@ export const optionalNullableDateStringSchema = dateStringSchema
   .nullable()
 
 /**
+ * Календарный день «ГГГГ-ММ-ДД» — то, что лежит в date-only колонках и что
+ * клиент видит на экране. Отличается от dateStringSchema тем, что время сюда
+ * не пускают: «2026-11-30T23:00:00» — это мгновенное значение, и окно из него
+ * снова разъезжается по часовым поясам.
+ *
+ * Несуществующий день проверяется круговым чтением, а не new Date(): Node
+ * переносит «2026-02-30T00:00:00Z» в 2 марта вместо Invalid Date, так что
+ * наивный refine пропускал выдуманную дату (поймано гейтом W3).
+ */
+export const isoDaySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Формат дня: ГГГГ-ММ-ДД")
+  .refine((s) => {
+    const [year, month, day] = s.split("-").map(Number)
+    const date = new Date(Date.UTC(year, month - 1, day))
+    return (
+      date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    )
+  }, "Такого дня не существует")
+
+/**
+ * Часовой пояс зрителя (IANA-имя вроде «Europe/Moscow»): месячная ось графика
+ * обязана резать месяцы по тому же поясу, в котором экран печатает даты (W5).
+ * Проходят только имена, которые знает ICU: иначе Intl.DateTimeFormat бросает
+ * RangeError уже в группировке, и вместо графика пользователь видит
+ * «Внутренняя ошибка».
+ */
+export const timeZoneSchema = z
+  .string()
+  .trim()
+  .min(1, "Укажите часовой пояс")
+  .max(64, "Название часового пояса слишком длинное")
+  .refine((zone) => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: zone })
+      return true
+    } catch {
+      return false
+    }
+  }, "Неизвестный часовой пояс")
+  .optional()
+
+/**
  * Цвет этапа: hex вида #RRGGBB (данные пользователя из <input type=color>,
  * задокументированное исключение). Раньше принималась любая строка.
  */

@@ -1,21 +1,23 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { RecordCardTitle } from "@/components/record-card-title"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FilterSheet } from "@/components/filter-sheet"
+import { ConfirmDelete } from "@/components/confirm-delete"
 import { Plus, Trash2, CheckCircle, XCircle, Download } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/status-badge"
+import { QueryError } from "@/components/query-error"
 import { downloadCsv } from "@/lib/csv"
-import { dealStatusLabels, formatMoney } from "@/lib/labels"
+import { dayInRange, dealStatusLabels, formatMoney, isoLocalDay } from "@/lib/labels"
 import { roundMoney } from "@/lib/money"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
@@ -33,7 +35,7 @@ export default function DealsPage() {
   const [amountTo, setAmountTo] = useState("")
   
   const utils = trpc.useUtils()
-  const { data: deals, isLoading } = trpc.deals.getAll.useQuery()
+  const { data: deals, isLoading, isError, refetch } = trpc.deals.getAll.useQuery()
   const createDeal = trpc.deals.create.useMutation({
     onSuccess: () => {
       utils.deals.getAll.invalidate()
@@ -74,13 +76,7 @@ export default function DealsPage() {
   const filteredDeals = useMemo(() => {
     return deals?.filter((deal) => {
       if (statusFilter !== "ALL" && deal.status !== statusFilter) return false
-      const created = new Date(deal.createdAt)
-      if (dateFrom && created < new Date(dateFrom)) return false
-      if (dateTo) {
-        const end = new Date(dateTo)
-        end.setHours(23, 59, 59, 999)
-        if (created > end) return false
-      }
+      if (!dayInRange(isoLocalDay(deal.createdAt), dateFrom, dateTo)) return false
       const amount = Number(deal.value || 0)
       if (amountFrom && amount < Number(amountFrom)) return false
       if (amountTo && amount > Number(amountTo)) return false
@@ -105,6 +101,10 @@ export default function DealsPage() {
   }
 
   const exportCsv = () => {
+    if (isLoading || isError) {
+      toast.error("Сделки не загрузились — экспортировать нечего")
+      return
+    }
     downloadCsv("deals.csv", [
       ["Название", "Сумма", "Валюта", "Статус", "Этап", "Компания", "Контакт", "Создана"],
       ...(filteredDeals ?? []).map((deal) => [
@@ -115,7 +115,7 @@ export default function DealsPage() {
         deal.stage?.name ?? "",
         deal.company?.name ?? "",
         deal.contact ? `${deal.contact.firstName} ${deal.contact.lastName ?? ""}`.trim() : "",
-        new Date(deal.createdAt).toISOString().slice(0, 10),
+        isoLocalDay(deal.createdAt),
       ]),
     ])
     toast.success("CSV экспортирован")
@@ -135,7 +135,7 @@ export default function DealsPage() {
           </Button>
           <FilterSheet activeCount={activeFilterCount} onReset={resetFilters}>
             <div className="grid gap-2">
-              <Label>Статус</Label>
+              <Label htmlFor="deals-status-filter">Статус</Label>
               <Select
                 value={statusFilter}
                 onValueChange={(next: string) => setStatusFilter(next)}
@@ -146,7 +146,7 @@ export default function DealsPage() {
                   LOST: "Проиграна",
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="deals-status-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -237,6 +237,8 @@ export default function DealsPage() {
 
       {isLoading ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Загрузка сделок…</p>
+      ) : isError ? (
+        <QueryError subject="сделки" onRetry={refetch} />
       ) : (
         <>
           {filteredDeals?.length === 0 && (
@@ -248,14 +250,10 @@ export default function DealsPage() {
           )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {filteredDeals?.map((deal) => (
-            <Card key={deal.id} className="transition-colors hover:border-primary/40">
+            <Card key={deal.id} className="min-w-0 transition-colors hover:border-primary/40">
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <CardTitle className="min-w-0 text-lg">
-                    <Link href={`/deals/${deal.id}`} className="break-words hover:underline">
-                      {deal.title}
-                    </Link>
-                  </CardTitle>
+                  <RecordCardTitle text={deal.title} href={`/deals/${deal.id}`} />
                   <StatusBadge kind="deal" status={deal.status} />
                 </div>
               </CardHeader>
@@ -272,8 +270,13 @@ export default function DealsPage() {
                   </div>
                 )}
                 {deal.stage && (
-                  <Badge variant="secondary">
-                    {deal.stage.name}
+                  <Badge variant="outline" className="max-w-full gap-1.5">
+                    <span
+                      aria-hidden
+                      className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground"
+                      style={deal.stage.color ? { backgroundColor: deal.stage.color } : undefined}
+                    />
+                    <span title={deal.stage.name} className="min-w-0 truncate">{deal.stage.name}</span>
                   </Badge>
                 )}
                 {canWrite && deal.status === "OPEN" && (
@@ -283,10 +286,17 @@ export default function DealsPage() {
                   </div>
                 )}
                 {canDelete && (
-                  <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => deleteDeal.mutate({ id: deal.id })} disabled={deleteDeal.isPending}>
+                  <ConfirmDelete
+                    subject="сделку"
+                    name={deal.title}
+                    ariaLabel={`Удалить сделку ${deal.title}`}
+                    detail="Задачи, активности и счета потеряют привязку к сделке, а её проект и значения кастомных полей будут удалены."
+                    onConfirm={() => deleteDeal.mutate({ id: deal.id })}
+                    isPending={deleteDeal.isPending}
+                  >
                     <Trash2 className="mr-1 h-3 w-3" />
                     Удалить
-                  </Button>
+                  </ConfirmDelete>
                 )}
               </CardContent>
             </Card>

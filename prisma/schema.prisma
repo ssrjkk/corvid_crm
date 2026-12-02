@@ -112,6 +112,7 @@ model Contact {
   activities Activity[]
   invoices   Invoice[]
   customFields ContactFieldValue[]
+  leads      Lead[]
 
   @@index([companyId])
 }
@@ -147,6 +148,7 @@ model Deal {
   activities  Activity[]
   invoices    Invoice[]
   customFields DealFieldValue[]
+  leads        Lead[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   closedAt    DateTime?
@@ -371,4 +373,41 @@ model DealFieldValue {
 
   @@unique([fieldId, dealId])
   @@index([dealId])
+}
+
+// ===== Входящие заявки (intake из verso) =====
+// Лид — не Contact: он ещё не прошёл квалификацию и ни к чему не привязан.
+// Поля contactId/dealId есть в модели (§4), но линковка лида на контакт и
+// сделку в объём задачи не входит — её запрещает §9.
+// `sourceEventId` — submissionId из verso, уникален: повторная доставка
+// вебхука обязана найти существующую строку, а не создать вторую.
+
+enum LeadStatus {
+  NEW
+  QUALIFIED
+  CONVERTED
+  LOST
+}
+
+model Lead {
+  id            String     @id @default(cuid())
+  sourceEventId String?    @unique
+  name          String?
+  email         String?
+  phone         String?
+  telegram      String?
+  message       String?
+  // utm/source/page_url и все принятые поля формы: схема живёт в verso, здесь — данные.
+  meta          String?
+  status        LeadStatus @default(NEW)
+  contactId     String?
+  contact       Contact?   @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  dealId        String?
+  deal          Deal?      @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([status, createdAt])
+  @@index([email])
+  @@index([createdAt])
 }

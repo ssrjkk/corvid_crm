@@ -1,0 +1,306 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { createHmac } from "node:crypto"
+import { prisma } from "@/lib/prisma"
+import { SIGNATURE_PREFIX, WEBHOOK_MAX_BODY_BYTES } from "@/lib/verso-webhook"
+
+/**
+ * Гейт Г2 (§4.2) — роут приёма на реальной тестовой SQLite (`file:./test.db`,
+ * развёрнутый миграциями в `tests/global-setup.ts`). Сеть наружу не выходит:
+ * `fetch` подменён счётчиком, поэтому «ровно один TG-вызов» — проверяемое
+ * утверждение, а не обещание.
+ */
+
+const SECRET = "тестовый-общий-секрет-32+"
+const TOKEN = "123456:SECRETTOKENнепопадаетвбазу"
+const CHAT = "-100123"
+
+let route: typeof import("@/app/api/webhooks/verso/route")
+let calls: { url: string; init: RequestInit }[]
+
+function payload(overrides: Record<string, unknown> = {}) {
+  return {
+    event: "form.submitted",
+    data: {
+      ts: Date.now(),
+      submissionId: "sub-golden",
+      formId: "frm-1",
+      formSlug: "zayavka",
+      formName: "Заявка на ремонт",
+      fields: {
+        name: "Аня",
+        email: "anya@example.com",
+        phone: "+79000000000",
+        telegram: "@anya",
+        message: "Кухня 12 м²",
+        utm_source: "yandex",
+      },
+      ...overrides,
+    },
+  }
+}
+
+function signedRequest(body: string, opts: { secret?: string; sign?: boolean; event?: string | null } = {}) {
+  const secret = opts.secret ?? SECRET
+  const headers: Record<string, string> = { "content-type": "application/json" }
+  if (opts.sign !== false) {
+    headers["x-verso-sign"] = `${SIGNATURE_PREFIX}${createHmac("sha256", secret).update(body, "utf8").digest("hex")}`
+  }
+  if (opts.event !== null) headers["x-verso-event"] = opts.event ?? "form.submitted"
+  return new Request("http://localhost/api/webhooks/verso", { method: "POST", body, headers })
+}
+
+async function post(body: unknown, opts?: Parameters<typeof signedRequest>[1]) {
+  const raw = typeof body === "string" ? body : JSON.stringify(body)
+  return route.POST(signedRequest(raw, opts))
+}
+
+beforeAll(async () => {
+  route = await import("@/app/api/webhooks/verso/route")
+})
+
+beforeEach(async () => {
+  process.env.VERSO_WEBHOOK_SECRET = SECRET
+  process.env.TELEGRAM_BOT_TOKEN = TOKEN
+  process.env.TELEGRAM_CHAT_ID = CHAT
+  calls = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} })
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }),
+  )
+  await prisma.activity.deleteMany()
+  await prisma.lead.deleteMany()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete process.env.VERSO_WEBHOOK_SECRET
+  delete process.env.TELEGRAM_BOT_TOKEN
+  delete process.env.TELEGRAM_CHAT_ID
+})
+
+describe("POST /api/webhooks/verso — золотой путь", () => {
+  it("заявка становится лидом, уведомление уходит ровно один раз", async () => {
+    const res = await post(payload())
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, status: "created" })
+
+    const leads = await prisma.lead.findMany()
+    expect(leads).toHaveLength(1)
+    expect(leads[0]).toMatchObject({
+      sourceEventId: "sub-golden",
+      name: "Аня",
+      email: "anya@example.com",
+      phone: "+79000000000",
+      telegram: "@anya",
+      message: "Кухня 12 м²",
+      status: "NEW",
+    })
+    expect(JSON.parse(leads[0]!.meta!).fields.utm_source).toBe("yandex")
+    expect(JSON.parse(leads[0]!.meta!).formSlug).toBe("zayavka")
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url).toBe(`https://api.telegram.org/bot${TOKEN}/sendMessage`)
+    const sent = JSON.parse(String((calls[0]!.init.body as string) ?? "{}")) as Record<string, unknown>
+    expect(sent.chat_id).toBe(CHAT)
+    expect(sent.parse_mode).toBeUndefined()
+    expect(String(sent.text)).toContain("Аня")
+    // Activity при успешной отправке не засоряет ленту.
+    expect(await prisma.activity.count()).toBe(0)
+  })
+
+  it("без TELEGRAM_* заявка всё равно принята, сбой — в Activity (§4.2)", async () => {
+    delete process.env.TELEGRAM_BOT_TOKEN
+    const res = await post(payload({ submissionId: "sub-noken" }))
+    expect(res.status).toBe(200)
+    expect(await prisma.lead.count({ where: { sourceEventId: "sub-noken" } })).toBe(1)
+    expect(calls).toHaveLength(0)
+
+    const notes = await prisma.activity.findMany()
+    expect(notes).toHaveLength(1)
+    expect(notes[0]!.content).toContain("SKIPPED")
+  })
+
+  it("сбой Bot API не отменяет приёмку; токен не светится ни в БД, ни в ответе", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw Object.assign(new Error(`connect ${TOKEN}`), { name: "TypeError" })
+      }),
+    )
+    const res = await post(payload({ submissionId: "sub-tgfail" }))
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body).toMatchObject({ ok: true, status: "created" })
+    expect(await prisma.lead.count({ where: { sourceEventId: "sub-tgfail" } })).toBe(1)
+
+    const notes = await prisma.activity.findMany()
+    expect(notes).toHaveLength(1)
+    expect(notes[0]!.content).toContain("FAILED")
+    const dump =
+      JSON.stringify(notes) + JSON.stringify(await prisma.lead.findMany()) + JSON.stringify(body)
+    expect(dump).not.toContain(TOKEN)
+  })
+
+  it("HTTP 4xx от Telegram — FAILED без тела ответа в базе", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Too Many Requests", { status: 429 })))
+    await post(payload({ submissionId: "sub-429" }))
+    const note = await prisma.activity.findFirstOrThrow()
+    expect(note.content).toContain("Telegram HTTP 429")
+  })
+})
+
+describe("дедупликация (§7.6, §6.3 «дубль ×10»)", () => {
+  it("повторная доставка того же submissionId → duplicate, один лид, один TG-вызов", async () => {
+    const body = JSON.stringify(payload({ submissionId: "sub-dup" }))
+    const first = await route.POST(signedRequest(body))
+    expect(first.status).toBe(200)
+
+    const second = await route.POST(signedRequest(body))
+    expect(second.status).toBe(200)
+    expect(await second.json()).toMatchObject({ ok: true, status: "duplicate" })
+
+    expect(await prisma.lead.count({ where: { sourceEventId: "sub-dup" } })).toBe(1)
+    expect(calls).toHaveLength(1)
+  })
+
+  it("десять повторов подряд оставляют ровно одну запись", async () => {
+    const body = JSON.stringify(payload({ submissionId: "sub-x10" }))
+    const statuses: string[] = []
+    for (let i = 0; i < 10; i++) {
+      const res = await route.POST(signedRequest(body))
+      expect(res.status).toBe(200)
+      statuses.push(String((await res.json() as { status?: string }).status))
+    }
+    expect(statuses.filter((s) => s === "created")).toHaveLength(1)
+    expect(statuses.filter((s) => s === "duplicate")).toHaveLength(9)
+    expect(await prisma.lead.count({ where: { sourceEventId: "sub-x10" } })).toBe(1)
+    expect(calls).toHaveLength(1)
+  })
+
+  it("гонка двух параллельных доставок: P2002 превращается в duplicate, а не в 500", async () => {
+    const body = JSON.stringify(payload({ submissionId: "sub-race" }))
+    const results = await Promise.all([
+      route.POST(signedRequest(body)),
+      route.POST(signedRequest(body)),
+    ])
+    const codes = results.map((r) => r.status)
+    expect(codes).toEqual([200, 200])
+    const statuses = (await Promise.all(results.map((r) => r.json() as Promise<{ status?: string }>)))
+      .map((b) => b.status)
+      .sort()
+    expect(statuses).toEqual(["created", "duplicate"])
+    expect(await prisma.lead.count({ where: { sourceEventId: "sub-race" } })).toBe(1)
+  })
+})
+
+describe("отказы (§7.7)", () => {
+  it("битая подпись → 401 и ноль записей", async () => {
+    const res = await post(payload({ submissionId: "sub-badsig" }), { secret: "чужой-секрет" })
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: "Invalid signature" })
+    expect(await prisma.lead.count()).toBe(0)
+    expect(calls).toHaveLength(0)
+  })
+
+  it("отсутствующий заголовок подписи → 401", async () => {
+    const res = await post(payload({ submissionId: "sub-nosig" }), { sign: false })
+    expect(res.status).toBe(401)
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
+  it("подпись не проходит, если тело подправили после подписи", async () => {
+    const original = JSON.stringify(payload({ submissionId: "sub-tamper" }))
+    const header = `${SIGNATURE_PREFIX}${createHmac("sha256", SECRET).update(original, "utf8").digest("hex")}`
+    const tampered = original.replace("sub-tamper", "sub-tampered")
+    const res = await route.POST(
+      new Request("http://localhost/api/webhooks/verso", {
+        method: "POST",
+        body: tampered,
+        headers: { "content-type": "application/json", "x-verso-sign": header, "x-verso-event": "form.submitted" },
+      }),
+    )
+    expect(res.status).toBe(401)
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
+  it("stale ts → 401 (replay перехваченного тела с валидной подписью)", async () => {
+    const res = await post(payload({ submissionId: "sub-replay", ts: Date.now() - 400_000 }))
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: "Метка времени вне допустимого окна" })
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
+  it("ts из будущего → 401", async () => {
+    const res = await post(payload({ submissionId: "sub-future", ts: Date.now() + 400_000 }))
+    expect(res.status).toBe(401)
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
+  it("кривой JSON при валидной подписи → 400", async () => {
+    const res = await post("{not json", { sign: false })
+    expect(res.status).toBe(401)
+    const raw = "{\"event\":\"form.submitted\",\"data\":"
+    const res2 = await route.POST(signedRequest(raw))
+    expect(res2.status).toBe(400)
+    expect(await res2.json()).toEqual({ error: "Invalid JSON" })
+  })
+
+  it("чужой event → 200 ignored, verso перестаёт ретраить", async () => {
+    const res = await post({ event: "entry.published", data: { id: "e1" } }, { event: "entry.published" })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, status: "ignored" })
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
+  it("тело 1 МБ → 413, тело не разбирается и не пишется", async () => {
+    const big = JSON.stringify(payload({ submissionId: "sub-big", fields: { blob: "x".repeat(1024 * 1024) } }))
+    expect(Buffer.byteLength(big, "utf8")).toBeGreaterThan(WEBHOOK_MAX_BODY_BYTES)
+    const res = await route.POST(signedRequest(big))
+    expect(res.status).toBe(413)
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
+  it("глубоко вложенное поле → 400 вместо стека в БД", async () => {
+    let deep: Record<string, unknown> = { end: 1 }
+    for (let i = 0; i < 200; i++) deep = { nested: deep }
+    const res = await post(payload({ submissionId: "sub-deep", fields: { tree: deep } }))
+    expect(res.status).toBe(400)
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
+  it("без VERSO_WEBHOOK_SECRET роут отказывается принимать что бы то ни было", async () => {
+    delete process.env.VERSO_WEBHOOK_SECRET
+    const res = await post(payload({ submissionId: "sub-nosecret" }))
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Webhook secret is not configured" })
+    expect(await prisma.lead.count()).toBe(0)
+  })
+})
+
+describe("данные пользователя остаются данными (§6.3)", () => {
+  it("SQL-инъекция в полях не трогает схему: Prisma параметризует запрос", async () => {
+    const evil = 'Аня"); DROP TABLE "Lead"; --'
+    const res = await post(
+      payload({ submissionId: "sub-sqli", fields: { name: evil, message: evil, email: "a@b.dev" } }),
+    )
+    expect(res.status).toBe(200)
+    // Таблица жива, строка хранится как текст, а не как SQL.
+    expect(await prisma.lead.count({ where: { sourceEventId: "sub-sqli" } })).toBe(1)
+    const lead = await prisma.lead.findFirstOrThrow({ where: { sourceEventId: "sub-sqli" } })
+    expect(lead.name).toBe(evil.slice(0, 120))
+    expect(await prisma.$queryRaw`SELECT COUNT(*) AS c FROM "Lead"`).toBeDefined()
+  })
+
+  it("XSS-нагрузка хранится как есть: экранирование — задача рендера, не записи", async () => {
+    const xss = '<img src=x onerror="alert(1)">'
+    const res = await post(payload({ submissionId: "sub-xss", fields: { message: xss, name: "Аня" } }))
+    const lead = await prisma.lead.findFirstOrThrow({ where: { sourceEventId: "sub-xss" } })
+    expect(lead.message).toBe(xss)
+    // Роут отвечает только JSON — HTML из его тела не строится никогда.
+    expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    expect((await res.json() as { error?: string }).error).toBeUndefined()
+  })
+})

@@ -1,6 +1,7 @@
 "use client"
 
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -33,7 +34,18 @@ export function CustomFieldsEditor({
   values: CustomFieldValues
   onChange: (values: CustomFieldValues) => void
 }) {
-  const { data: fields = [] } = trpc.customFields.getAll.useQuery({ entityType })
+  const { data: fields = [], isError, refetch } = trpc.customFields.getAll.useQuery({ entityType })
+  // Без этого сбой запроса превращал блок в «полей нет»: форма молча сохранялась
+  // без кастомных значений, и пользователь терял данные (W1).
+  if (isError) {
+    return (
+      <QueryError
+        subject="кастомные поля"
+        detail="Если отправить форму сейчас, значения полей не сохранятся."
+        onRetry={refetch}
+      />
+    )
+  }
   if (fields.length === 0) return null
 
   const setValue = (fieldId: string, value: string) => onChange({ ...values, [fieldId]: value })
@@ -62,7 +74,7 @@ export function CustomFieldsEditor({
                   ...Object.fromEntries(options.map((option) => [option, option])),
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id={id} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

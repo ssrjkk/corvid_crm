@@ -4,7 +4,8 @@ import Link from "next/link"
 import { ArrowLeft, Printer } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
-import { formatMoney, invoiceStatusLabels } from "@/lib/labels"
+import { QueryError } from "@/components/query-error"
+import { formatDate, formatDateOnly, formatMoney, invoiceStatusLabels } from "@/lib/labels"
 import { invoiceTotal, lineTotal } from "@/lib/money"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
@@ -13,7 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 // Бейдж статуса — единый <StatusBadge kind="invoice"> (семантика в @/lib/labels.ts).
 
 export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
-  const { data: invoice, isLoading } = trpc.invoices.getById.useQuery({ id: invoiceId })
+  const { data: invoice, isLoading, isError, refetch } = trpc.invoices.getById.useQuery({ id: invoiceId })
   const utils = trpc.useUtils()
   const updateStatus = trpc.invoices.updateStatus.useMutation({
     onSuccess: () => {
@@ -26,6 +27,17 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
 
   if (isLoading) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка счёта…</div>
+  }
+  // Сбой запроса иначе попадает в ветку «не найден» и убеждает, что счёта нет.
+  if (isError) {
+    return (
+      <div className="space-y-4 py-6">
+        <QueryError subject="счёт" onRetry={refetch} />
+        <Button nativeButton={false} variant="outline" render={<Link href="/invoices" />}>
+          К списку счетов
+        </Button>
+      </div>
+    )
   }
   if (!invoice) {
     return (
@@ -49,8 +61,8 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         <div className="min-w-0 flex-1">
           <h1 className="break-words text-2xl font-bold tracking-tight sm:text-3xl">Счёт {invoice.number}</h1>
           <p className="text-muted-foreground">
-            Выставлен: {new Date(invoice.issueDate).toLocaleDateString("ru-RU")}
-            {invoice.dueDate ? ` · Оплатить до: ${new Date(invoice.dueDate).toLocaleDateString("ru-RU")}` : ""}
+            Выставлен: {formatDate(invoice.issueDate)}
+            {invoice.dueDate ? ` · Оплатить до: ${formatDateOnly(invoice.dueDate)}` : ""}
           </p>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
@@ -193,7 +205,7 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
           )}
           {invoice.status === "PAID" && invoice.paidAt && (
             <p className="text-sm text-emerald-600 dark:text-emerald-400">
-              Оплачен {new Date(invoice.paidAt).toLocaleDateString("ru-RU")}
+              Оплачен {formatDate(invoice.paidAt)}
             </p>
           )}
         </CardContent>

@@ -17,6 +17,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-
 import { CSS } from "@dnd-kit/utilities"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { GripVertical } from "lucide-react"
@@ -33,7 +34,7 @@ function DealCardBody({ deal }: { deal: StageDeal }) {
       <CardContent className="space-y-1 p-3 pr-10">
         <Link
           href={`/deals/${deal.id}`}
-          className="block text-sm font-medium hover:underline"
+          className="block text-sm font-medium hover:underline max-md:py-3"
           onPointerDown={(event) => event.stopPropagation()}
         >
           {deal.title}
@@ -115,7 +116,7 @@ function StageColumn({ stage, disabled }: { stage: Stage; disabled: boolean }) {
 export default function PipelinePage() {
   const { canWrite, canDelete } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: stages, isLoading } = trpc.pipeline.getStages.useQuery()
+  const { data: stages, isLoading, isError, refetch } = trpc.pipeline.getStages.useQuery()
   const initStages = trpc.pipeline.initDefault.useMutation({
     onSuccess: () => {
       utils.pipeline.getStages.invalidate()
@@ -184,6 +185,18 @@ export default function PipelinePage() {
 
   if (isLoading) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка воронки...</div>
+  }
+
+  if (isError) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Воронка сделок</h1>
+          <p className="text-muted-foreground">Этапы не получены — это сбой запроса, а не пустая воронка.</p>
+        </div>
+        <QueryError subject="воронку" onRetry={refetch} />
+      </div>
+    )
   }
 
   const stageList = stages ?? []

@@ -6,6 +6,7 @@ import { companiesRouter } from "./companies"
 import { tasksRouter } from "./tasks"
 import { projectsRouter } from "./projects"
 import { activitiesRouter } from "./activities"
+import { leadsRouter } from "./leads"
 import { pipelineRouter } from "./pipeline"
 import { analyticsRouter } from "./analytics"
 import { usersRouter } from "./users"
@@ -20,6 +21,7 @@ export const appRouter = router({
   tasks: tasksRouter,
   projects: projectsRouter,
   activities: activitiesRouter,
+  leads: leadsRouter,
   pipeline: pipelineRouter,
   analytics: analyticsRouter,
   users: usersRouter,

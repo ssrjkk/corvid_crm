@@ -15,6 +15,7 @@ import {
   ListTodo,
   CalendarDays,
   ReceiptText,
+  Inbox,
   Settings,
 } from "lucide-react"
 
@@ -28,6 +29,7 @@ const navGroups = [
     items: [
       { href: "/pipeline", label: "Воронка", icon: KanbanSquare },
       { href: "/deals", label: "Сделки", icon: Handshake },
+      { href: "/leads", label: "Заявки", icon: Inbox },
       { href: "/invoices", label: "Счета", icon: ReceiptText },
     ],
   },
