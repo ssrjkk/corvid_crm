@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { WEBHOOK_WINDOW, RATE_LIMIT_MESSAGE, clientKey, consume } from "@/lib/rate-limit"
 import { isUniqueViolation } from "@/server/invoice-number"
 import {
   WEBHOOK_MAX_BODY_BYTES,
@@ -14,12 +15,13 @@ import { sendTelegram } from "@/lib/telegram"
  * Точка приёма вебхуков verso (третий REST-роут после `api/auth` и `api/trpc`).
  *
  * Единственный вход для чужого процесса, поэтому порядок проверки жёсткий:
- * секрет → размер тела → подпись над СЫРЫМ байтами → форма события → дедуп →
- * запись. Ни один отказ не раскрывает секрет и не оставляет частичных данных:
- * `Lead` создаётся одной строкой, уведомление — после коммита записи и вне её
- * судьбы (§4.2: «упал — запись в Activity, ingestion НЕ фейлить»).
+ * лимит по адресу → секрет → размер тела → подпись над СЫРЫМ байтами → форма
+ * события → дедуп → запись. Ни один отказ не раскрывает секрет и не оставляет
+ * частичных данных: `Lead` создаётся одной строкой, уведомление — после
+ * коммита записи и вне её судьбы (§4.2: «упал — запись в Activity, ingestion
+ * НЕ фейлить»).
  *
- * `proxy` к `/api` не применяется (`src/proxy.ts:42-44`), так что подпись —
+ * `proxy` к `/api` не применяется (`src/proxy.ts:56-57`), так что подпись —
  * вся аутентификация этого маршрута.
  */
 
@@ -54,6 +56,22 @@ async function recordNotifyFailure(sourceEventId: string, status: string, reason
 }
 
 async function handle(req: Request): Promise<Response> {
+  // Потолок потока — первым, до чтения тела и до HMAC: смысл именно в том,
+  // чтобы отказ не стоил ни байтов, ни криптографии. Ключ — адрес из
+  // заголовка, он подделываем, поэтому это потолок для одного источника,
+  // а не замена подписи (src/lib/rate-limit.ts).
+  const gate = consume("webhook-verso", clientKey(req.headers), WEBHOOK_WINDOW)
+  if (!gate.allowed) {
+    return new Response(JSON.stringify({ error: RATE_LIMIT_MESSAGE }), {
+      status: 429,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "retry-after": String(Math.ceil(gate.retryAfterMs / 1000)),
+      },
+    })
+  }
+
   const secret = (process.env.VERSO_WEBHOOK_SECRET ?? "").trim()
   if (!secret) {
     // Явный отказ вместо «молчаливого приёма»: без секрета роут не может

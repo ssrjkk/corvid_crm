@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { createHmac } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { SIGNATURE_PREFIX, WEBHOOK_MAX_BODY_BYTES } from "@/lib/verso-webhook"
+import { RATE_LIMIT_MESSAGE, WEBHOOK_WINDOW, resetRateLimits } from "@/lib/rate-limit"
 
 /**
  * Гейт Г2 (§4.2) — роут приёма на реальной тестовой SQLite (`file:./test.db`,
@@ -39,9 +40,13 @@ function payload(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function signedRequest(body: string, opts: { secret?: string; sign?: boolean; event?: string | null } = {}) {
+function signedRequest(
+  body: string,
+  opts: { secret?: string; sign?: boolean; event?: string | null; ip?: string } = {}
+) {
   const secret = opts.secret ?? SECRET
   const headers: Record<string, string> = { "content-type": "application/json" }
+  if (opts.ip) headers["x-forwarded-for"] = opts.ip
   if (opts.sign !== false) {
     headers["x-verso-sign"] = `${SIGNATURE_PREFIX}${createHmac("sha256", secret).update(body, "utf8").digest("hex")}`
   }
@@ -59,6 +64,9 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
+  // Окно лимитера живёт в модуле, а тестов в файле больше, чем лимит: без
+  // сброса последний тест получал бы 429 вместо того статуса, который проверяет.
+  resetRateLimits()
   process.env.VERSO_WEBHOOK_SECRET = SECRET
   process.env.TELEGRAM_BOT_TOKEN = TOKEN
   process.env.TELEGRAM_CHAT_ID = CHAT
@@ -302,5 +310,44 @@ describe("данные пользователя остаются данными 
     // Роут отвечает только JSON — HTML из его тела не строится никогда.
     expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8")
     expect((await res.json() as { error?: string }).error).toBeUndefined()
+  })
+})
+
+/**
+ * Гейт #186 (волна 5, план §4): потолок потока на реальном обработчике.
+ *
+ * Проверка сделана на запросах БЕЗ подписи нарочно: пока лимит не сработал,
+ * ответ — 401 от HMAC. Если бы отказ стоял после подписи, 31-й запрос тоже
+ * получил бы 401, и тест бы молчал. 429 на 31-м значит, что отказ случается
+ * дешевле подписи и не тронул ни базу, ни Telegram.
+ */
+describe("лимит потока на приёме вебхуков (#186)", () => {
+  it("запрос сверх окна получает 429 вместо 401 — отказ до HMAC и до записи", async () => {
+    const body = JSON.stringify(payload({ submissionId: "sub-flood" }))
+    const codes: number[] = []
+    for (let i = 0; i < WEBHOOK_WINDOW.limit; i++) {
+      codes.push((await route.POST(signedRequest(body, { sign: false }))).status)
+    }
+    expect([...new Set(codes)]).toEqual([401])
+
+    const over = await route.POST(signedRequest(body, { sign: false }))
+    expect(over.status).toBe(429)
+    expect(over.headers.get("retry-after")).toMatch(/^[1-9]\d*$/)
+    expect(await over.json()).toEqual({ error: RATE_LIMIT_MESSAGE })
+
+    // Ни одной строки и ни одного сетевого вызова: потолок экономит ресурсы,
+    // иначе это декорация, а не защита.
+    expect(await prisma.lead.count()).toBe(0)
+    expect(await prisma.activity.count()).toBe(0)
+    expect(calls).toHaveLength(0)
+  })
+
+  it("окно считается по адресу: другой IP не наследует исчерпанный бюджет", async () => {
+    const body = JSON.stringify(payload({ submissionId: "sub-flood2" }))
+    for (let i = 0; i < WEBHOOK_WINDOW.limit; i++) {
+      await route.POST(signedRequest(body, { sign: false, ip: "203.0.113.7" }))
+    }
+    expect((await route.POST(signedRequest(body, { sign: false, ip: "203.0.113.7" }))).status).toBe(429)
+    expect((await route.POST(signedRequest(body, { sign: false, ip: "198.51.100.4" }))).status).toBe(401)
   })
 })

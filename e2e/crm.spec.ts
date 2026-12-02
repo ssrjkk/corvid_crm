@@ -138,10 +138,15 @@ test.describe("Публичные страницы и гость", () => {
     }
   })
 
-  test("404 — брендированная страница с семантическим h1", async ({ page }) => {
+  // #186 (волна 5): гость на неизвестном адресе уходит на вход, а не видит
+  // брендированную 404. Это не «забытая страница», а сознательная граница:
+  // «такой страницы нет» и «эта страница приватна» должны выглядеть для
+  // незнакомца одинаково, иначе адресная строка становится оракулом
+  // существующих маршрутов. Сама 404 проверена в авторизованной зоне ниже —
+  // там, где она действительно рендерится.
+  test("неизвестный маршрут гостя ведёт на вход, а не на 404", async ({ page }) => {
     await page.goto("/this-page-does-not-exist")
-    await expect(page.getByRole("heading", { level: 1, name: "Страница не найдена" })).toBeVisible()
-    await expect(page.getByRole("link", { name: "К дашборду" })).toBeVisible()
+    await expect(page).toHaveURL(/\/sign-in(\?|$)/)
   })
 
   test("визитка: OG-мета и robots.txt отдаются (регресс V30)", async ({ request }) => {
@@ -196,6 +201,14 @@ test.describe("Авторизованная зона (сессия из setup-п
     await page.goto("/dashboard")
     await expect(page.getByRole("heading", { name: "Дашборд" })).toBeVisible()
     await expect(page.getByText("На сумму")).toBeVisible()
+  })
+
+  // Брендированная 404 живёт внутри авторизованной зоны: гость на том же
+  // адресе получает вход (см. «неизвестный маршрут гостя» выше).
+  test("404 — брендированная страница с семантическим h1", async ({ page }) => {
+    await page.goto("/this-page-does-not-exist")
+    await expect(page.getByRole("heading", { level: 1, name: "Страница не найдена" })).toBeVisible()
+    await expect(page.getByRole("link", { name: "К дашборду" })).toBeVisible()
   })
 
   test("счета: список с INV-0001 и переход к печатной форме", async ({ page }) => {

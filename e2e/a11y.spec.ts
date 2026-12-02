@@ -32,12 +32,6 @@ test.describe("a11y: гостевые страницы", () => {
     await expect(page.getByPlaceholder("Email")).toBeVisible()
     expect(await seriousViolations(page)).toEqual([])
   })
-
-  test("404 без serious/critical нарушений", async ({ page }) => {
-    await page.goto("/no-such-page")
-    await expect(page.getByText("Страница не найдена")).toBeVisible()
-    expect(await seriousViolations(page)).toEqual([])
-  })
 })
 
 test.describe("a11y: авторизованная зона", () => {
@@ -45,6 +39,15 @@ test.describe("a11y: авторизованная зона", () => {
     await page.goto("/dashboard")
     await expect(page.getByRole("heading", { name: "Дашборд" })).toBeVisible()
     await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
+
+  // #186: страница 404 переехала из гостевой зоны в авторизованную — гость на
+  // неизвестном адресе получает вход, поэтому сканировать здесь нужно тот
+  // рендер, который пользователь действительно видит.
+  test("404 без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/no-such-page")
+    await expect(page.getByText("Страница не найдена")).toBeVisible()
     expect(await seriousViolations(page)).toEqual([])
   })
 

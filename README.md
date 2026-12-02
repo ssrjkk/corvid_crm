@@ -85,7 +85,9 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
 ## Security
 
 - Server-side role guards; the UI is not a trust boundary.
-- Production fails closed without `BETTER_AUTH_SECRET`.
+- Any environment fails closed without `BETTER_AUTH_SECRET` — there is no
+  default secret in the code, so a build that would sign session cookies with a
+  string from this repository cannot start silently (#186).
 - Security headers are pinned by an E2E test that compares the live
   `Content-Security-Policy` for equality with `CSP_HEADER` in `next.config.ts`, not for a
   substring. The policy is `default-src 'self'; script-src 'self' 'unsafe-inline';
@@ -109,7 +111,15 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
   idempotent on `sourceEventId` and fails closed when the secret is unset.
   Submission text is stored and rendered as data, never as HTML or Telegram
   markup.
-- Dependency audit and schema drift checks run in CI.
+- Dependency audit runs in CI as two slices — the whole tree and `--omit=dev` —
+  next to the schema drift check, `prisma migrate status` against the CI
+  database, and failure-only Playwright artifacts (#186).
+- Request flow is capped with fixed windows and no new dependency: 30/min per
+  address on `/api/webhooks/verso`, 1200/min on `/api/trpc/*`. The tRPC number is
+  measured, not guessed — a full authenticated tour of 13 sections issues 14
+  requests / 35 procedures in 14.1 s (`.evidence/corvid-w5/measure-trpc.json`).
+  The key is the `x-forwarded-for` address, which the client writes itself: this
+  is a per-source ceiling, not authentication.
 
 ## Deployment
 

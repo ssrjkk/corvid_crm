@@ -91,6 +91,11 @@ const ARTEFACTS = [
   "e2e/.auth-viewer.json",
   "src/generated/prisma/client.ts",
   "backups/corvid-2026-11-30.db",
+  // #186: проба `prisma migrate status` на временной базе создала `status-probe.db`
+  // в корне дерева — ни `ci.db`, ни `test.db` её не накрывали. Класс «любая .db»
+  // закрывает и следующий запуск с другим именем.
+  "status-probe.db",
+  "prisma/tmp-verify.db",
   ".env",
   ".env.local",
 ];
