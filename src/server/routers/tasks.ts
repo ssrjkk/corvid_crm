@@ -5,6 +5,7 @@ import { TaskStatus, Priority } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
 import {
   optionalNullableDateStringSchema,
+  optionalNullableText,
   optionalDateStringSchema,
   optionalText,
   titleSchema,
@@ -21,19 +22,6 @@ export const tasksRouter = router({
       orderBy: [{ status: "asc" }, { dueDate: "asc" }],
     })
   }),
-
-  getById: authedProcedure
-    .input(z.object({ id: z.string() }))
-    .query(async ({ input }) => {
-      return prisma.task.findUnique({
-        where: { id: input.id },
-        include: {
-          deal: true,
-          project: true,
-          assignee: true,
-        },
-      })
-    }),
 
   create: authedProcedure
     .input(
@@ -61,11 +49,17 @@ export const tasksRouter = router({
       z.object({
         id: z.string(),
         title: titleSchema.optional(),
-        description: optionalText(),
+        // Nullable, а не просто optional: optional не умеет «очистить поле», и
+        // описание, набранное однажды, осталось бы в задаче навсегда.
+        description: optionalNullableText(),
         status: z.nativeEnum(TaskStatus).optional(),
         priority: z.nativeEnum(Priority).optional(),
         dueDate: optionalNullableDateStringSchema,
         assigneeId: z.string().optional().nullable(),
+        // Перевыпуск задачи между сделкой/проектом — то, для чего карточка
+        // правки существует; null отвязывает, undefined оставляет как было.
+        dealId: z.string().optional().nullable(),
+        projectId: z.string().optional().nullable(),
       })
     )
     .mutation(async ({ input }) => {

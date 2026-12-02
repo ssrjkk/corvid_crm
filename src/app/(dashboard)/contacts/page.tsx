@@ -11,7 +11,8 @@ import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FilterSheet } from "@/components/filter-sheet"
-import { Plus, Mail, Phone, Download } from "lucide-react"
+import { Plus, Mail, Phone, Download, Trash2 } from "lucide-react"
+import { ConfirmDelete } from "@/components/confirm-delete"
 import { toast } from "sonner"
 import { downloadCsv } from "@/lib/csv"
 import { dayInRange, isoLocalDay } from "@/lib/labels"
@@ -20,7 +21,7 @@ import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
 
 export default function ContactsPage() {
-  const { canWrite } = usePermissions()
+  const { canWrite, canDelete } = usePermissions()
   const [open, setOpen] = useState(false)
   const [firstName, setFirstName] = useState("")
   const [lastName, setLastName] = useState("")
@@ -60,6 +61,17 @@ export default function ContactsPage() {
       fields: collectCustomFields(customValues),
     })
   }
+
+  const deleteContact = trpc.contacts.delete.useMutation({
+    onSuccess: () => {
+      utils.contacts.getAll.invalidate()
+      utils.companies.getAll.invalidate()
+      toast.success("Контакт удалён")
+    },
+    onError: (err) => {
+      toast.error(err.message)
+    },
+  })
 
   const filteredContacts = useMemo(() => {
     return contacts?.filter((contact) => {
@@ -230,11 +242,13 @@ export default function ContactsPage() {
             </p>
           )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredContacts?.map((contact) => (
+            {filteredContacts?.map((contact) => {
+              const displayName = [contact.firstName, contact.lastName].filter(Boolean).join(" ")
+              return (
             <Card key={contact.id} className="min-w-0">
               <CardHeader className="min-w-0">
                 <RecordCardTitle
-                  text={[contact.firstName, contact.lastName].filter(Boolean).join(" ")}
+                  text={displayName}
                   href={`/contacts/${contact.id}`}
                 />
                 {contact.position && (
@@ -261,9 +275,23 @@ export default function ContactsPage() {
                     {contact.company.name}
                   </div>
                 )}
+                {canDelete && (
+                  <ConfirmDelete
+                    subject="контакт"
+                    name={displayName}
+                    ariaLabel={`Удалить контакт ${displayName}`}
+                    detail="Сделки и активности потеряют привязку к контакту, его кастомные поля будут удалены."
+                    onConfirm={() => deleteContact.mutate({ id: contact.id })}
+                    isPending={deleteContact.isPending}
+                  >
+                    <Trash2 className="mr-1 h-3 w-3" />
+                    Удалить
+                  </ConfirmDelete>
+                )}
               </CardContent>
             </Card>
-          ))}
+              )
+            })}
           </div>
         </>
       )}

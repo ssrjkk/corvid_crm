@@ -11,7 +11,8 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { Plus, Phone, Mail, MessageSquare, Users, FileText } from "lucide-react"
+import { Plus, Phone, Mail, MessageSquare, Users, FileText, Trash2 } from "lucide-react"
+import { ConfirmDelete } from "@/components/confirm-delete"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
@@ -19,7 +20,7 @@ import { activityTypeLabels } from "@/lib/labels"
 import { usePermissions } from "@/lib/use-permissions"
 
 export default function ActivitiesPage() {
-  const { canWrite } = usePermissions()
+  const { canWrite, canDelete } = usePermissions()
   const [open, setOpen] = useState(false)
   const [type, setType] = useState("NOTE")
   const [title, setTitle] = useState("")
@@ -49,6 +50,16 @@ export default function ActivitiesPage() {
       content,
     })
   }
+
+  const deleteActivity = trpc.activities.delete.useMutation({
+    onSuccess: () => {
+      utils.activities.getAll.invalidate()
+      toast.success("Активность удалена")
+    },
+    onError: (err) => {
+      toast.error(err.message)
+    },
+  })
 
   const getIcon = (activityType: string) => {
     switch (activityType) {
@@ -132,12 +143,14 @@ export default function ActivitiesPage() {
           {activities?.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">Активностей пока нет</p>
           )}
-          {activities?.map((activity) => (
+          {activities?.map((activity) => {
+            const heading = activity.title || (activityTypeLabels[activity.type] ?? activity.type)
+            return (
             <Card key={activity.id}>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <RecordCardTitle
-                    text={activity.title || (activityTypeLabels[activity.type] ?? activity.type)}
+                    text={heading}
                     icon={getIcon(activity.type)}
                   />
                   <span className="shrink-0 text-xs text-muted-foreground">
@@ -157,9 +170,25 @@ export default function ActivitiesPage() {
                     </span>
                   )}
                 </div>
+                {canDelete && (
+                  <div className="mt-3">
+                    <ConfirmDelete
+                      subject="активность"
+                      name={heading}
+                      ariaLabel={`Удалить активность ${heading}`}
+                      detail="Запись исчезнет из истории без возможности восстановления."
+                      onConfirm={() => deleteActivity.mutate({ id: activity.id })}
+                      isPending={deleteActivity.isPending}
+                    >
+                      <Trash2 className="mr-1 h-3 w-3" />
+                      Удалить
+                    </ConfirmDelete>
+                  </div>
+                )}
               </CardContent>
             </Card>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

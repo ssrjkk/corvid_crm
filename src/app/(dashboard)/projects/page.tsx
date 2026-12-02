@@ -13,7 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { FilterSheet } from "@/components/filter-sheet"
 import { StatusBadge } from "@/components/status-badge"
-import { Plus, Calendar, FolderKanban, Download } from "lucide-react"
+import { Plus, Calendar, FolderKanban, Download, Trash2 } from "lucide-react"
+import { ConfirmDelete } from "@/components/confirm-delete"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
@@ -22,7 +23,7 @@ import { downloadCsv } from "@/lib/csv"
 import { projectStatusLabels, dateOnlyAnchor, isoDateOnly, isoLocalDay } from "@/lib/labels"
 
 export default function ProjectsPage() {
-  const { canWrite } = usePermissions()
+  const { canWrite, canDelete } = usePermissions()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
@@ -59,6 +60,17 @@ export default function ProjectsPage() {
       deadline: deadline || undefined,
     })
   }
+
+  const deleteProject = trpc.projects.delete.useMutation({
+    onSuccess: () => {
+      utils.projects.getAll.invalidate()
+      utils.tasks.getAll.invalidate()
+      toast.success("Проект удалён")
+    },
+    onError: (err) => {
+      toast.error(err.message)
+    },
+  })
 
   // Лейблы статуса — только projectStatusLabels из @/lib/labels.ts. Локальных копий нет.
 
@@ -280,6 +292,19 @@ export default function ProjectsPage() {
                   )}
                 </div>
                 <div className="text-xs text-muted-foreground pt-2">Задач: {project._count?.tasks || 0}</div>
+                {canDelete && (
+                  <ConfirmDelete
+                    subject="проект"
+                    name={project.name}
+                    ariaLabel={`Удалить проект ${project.name}`}
+                    detail="Связанные задачи останутся, но потеряют привязку к проекту."
+                    onConfirm={() => deleteProject.mutate({ id: project.id })}
+                    isPending={deleteProject.isPending}
+                  >
+                    <Trash2 className="mr-1 h-3 w-3" />
+                    Удалить
+                  </ConfirmDelete>
+                )}
               </CardContent>
             </Card>
           ))}

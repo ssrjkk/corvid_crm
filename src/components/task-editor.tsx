@@ -1,0 +1,267 @@
+"use client"
+
+import { useState } from "react"
+import { Pencil } from "lucide-react"
+import { toast } from "sonner"
+import { trpc } from "@/lib/trpc/client"
+import type { RouterOutputs } from "@/server/routers/_app"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { isoDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
+
+type Task = RouterOutputs["tasks"]["getAll"][number]
+
+/** Select не принимает пустое значение; «снято» отправляется как null. */
+const UNLINKED = "NONE"
+
+/**
+ * Правка задачи: `tasks.update` существовал на сервере, но не вызывался ниоткуда,
+ * поэтому готовую задачу нельзя было переименовать, пересрочить или перевязать
+ * на другую сделку — только перетащить по статусу. Компонент общий для /tasks и
+ * /tasks/board, чтобы карточка и доска не разъехались в наборах полей.
+ */
+export function TaskEditor({ task }: { task: Task }) {
+  const utils = trpc.useUtils()
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState(task.title)
+  const [description, setDescription] = useState(task.description ?? "")
+  const [status, setStatus] = useState<Task["status"]>(task.status)
+  const [priority, setPriority] = useState<Task["priority"]>(task.priority)
+  const [dueDate, setDueDate] = useState(isoDateOnly(task.dueDate))
+  const [dealId, setDealId] = useState(task.dealId ?? UNLINKED)
+  const [projectId, setProjectId] = useState(task.projectId ?? UNLINKED)
+
+  // Ошибка списка обрабатывается, а не игнорируется: без этого упавший
+  // `deals.getAll` выглядел бы как «сделок нет», а сохранение молча отвязало бы
+  // задачу от сделки. При ошибке поле не отправляется вовсе.
+  const { data: deals, isError: dealsFailed } = trpc.deals.getAll.useQuery(undefined, {
+    enabled: open,
+  })
+  const { data: projects, isError: projectsFailed } = trpc.projects.getAll.useQuery(undefined, {
+    enabled: open,
+  })
+
+  const updateTask = trpc.tasks.update.useMutation({
+    onSuccess: () => {
+      utils.tasks.getAll.invalidate()
+      utils.analytics.getTaskWidgets.invalidate()
+      setOpen(false)
+      toast.success("Задача обновлена")
+    },
+    onError: (error) => {
+      toast.error(error.message)
+    },
+  })
+
+  // Список обновляется инвалидацией, а карточка не перемонтируется: без сброса
+  // при открытии диалог показывал бы значения прошлого открытия.
+  const onOpenChange = (next: boolean) => {
+    if (next) {
+      setTitle(task.title)
+      setDescription(task.description ?? "")
+      setStatus(task.status)
+      setPriority(task.priority)
+      setDueDate(isoDateOnly(task.dueDate))
+      setDealId(task.dealId ?? UNLINKED)
+      setProjectId(task.projectId ?? UNLINKED)
+    }
+    setOpen(next)
+  }
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
+    updateTask.mutate({
+      id: task.id,
+      title,
+      description: description.trim() === "" ? null : description,
+      status,
+      priority,
+      dueDate: dueDate === "" ? null : dueDate,
+      // Поле уходит только когда список привязок реально загружен: иначе
+      // «пустой» селект означает не «нет сделки», а «мы не знаем».
+      ...(deals
+        ? { dealId: dealId === UNLINKED ? null : dealId }
+        : {}),
+      ...(projects
+        ? { projectId: projectId === UNLINKED ? null : projectId }
+        : {}),
+    })
+  }
+
+  const dealItems = Object.fromEntries([
+    [UNLINKED, "Без сделки"],
+    ...(deals ?? []).map((deal) => [deal.id, deal.title]),
+  ])
+  const projectItems = Object.fromEntries([
+    [UNLINKED, "Без проекта"],
+    ...(projects ?? []).map((project) => [project.id, project.name]),
+  ])
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger
+        render={
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Правка задачи ${task.title}`}
+            className="text-muted-foreground hover:text-foreground"
+          />
+        }
+      >
+        <Pencil className="h-3.5 w-3.5" />
+      </DialogTrigger>
+      <DialogContent>
+        <form onSubmit={handleSubmit}>
+          <DialogHeader>
+            <DialogTitle>Правка задачи</DialogTitle>
+            <DialogDescription>Измените детали и привязку задачи</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="grid gap-2">
+              <Label htmlFor="task-edit-title">Название *</Label>
+              <Input
+                id="task-edit-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="task-edit-description">Описание</Label>
+              <Textarea
+                id="task-edit-description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label htmlFor="task-edit-status">Статус</Label>
+                <Select
+                  value={status}
+                  onValueChange={(next: string) => setStatus(next as Task["status"])}
+                  items={taskStatusLabels}
+                >
+                  <SelectTrigger id="task-edit-status" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(taskStatusLabels).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="task-edit-priority">Приоритет</Label>
+                <Select
+                  value={priority}
+                  onValueChange={(next: string) => setPriority(next as Task["priority"])}
+                  items={priorityLabels}
+                >
+                  <SelectTrigger id="task-edit-priority" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(priorityLabels).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label htmlFor="task-edit-due">Срок</Label>
+                <Input
+                  id="task-edit-due"
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="task-edit-deal">Сделка</Label>
+                <Select
+                  value={dealId}
+                  onValueChange={(next: string) => setDealId(next)}
+                  items={dealItems}
+                  disabled={dealsFailed || !deals}
+                >
+                  <SelectTrigger id="task-edit-deal" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(dealItems).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {dealsFailed && (
+                  <p className="text-xs text-muted-foreground">
+                    Сделки не загрузились — привязка к сделке останется как была.
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="task-edit-project">Проект</Label>
+              <Select
+                value={projectId}
+                onValueChange={(next: string) => setProjectId(next)}
+                items={projectItems}
+                disabled={projectsFailed || !projects}
+              >
+                <SelectTrigger id="task-edit-project" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(projectItems).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {projectsFailed && (
+                <p className="text-xs text-muted-foreground">
+                  Проекты не загрузились — привязка к проекту останется как была.
+                </p>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="submit" disabled={updateTask.isPending}>
+              {updateTask.isPending ? "Сохранение..." : "Сохранить"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}

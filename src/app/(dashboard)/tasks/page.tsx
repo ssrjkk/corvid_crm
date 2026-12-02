@@ -14,7 +14,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { FilterSheet } from "@/components/filter-sheet"
 import { StatusBadge } from "@/components/status-badge"
-import { Plus, Calendar, CheckCircle2, Clock, LayoutList, Download } from "lucide-react"
+import { ConfirmDelete } from "@/components/confirm-delete"
+import { TaskEditor } from "@/components/task-editor"
+import { Plus, Calendar, CheckCircle2, Clock, LayoutList, Download, Trash2 } from "lucide-react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
@@ -23,7 +25,7 @@ import { downloadCsv } from "@/lib/csv"
 import { priorityLabels, priorityToneClass, taskStatusLabels, dateOnlyAnchor, isoDateOnly, isoLocalDay } from "@/lib/labels"
 
 export default function TasksPage() {
-  const { canWrite } = usePermissions()
+  const { canWrite, canDelete } = usePermissions()
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
@@ -52,6 +54,16 @@ export default function TasksPage() {
     onSuccess: () => {
       utils.tasks.getAll.invalidate()
       toast.success("Статус обновлен")
+    },
+  })
+  const deleteTask = trpc.tasks.delete.useMutation({
+    onSuccess: () => {
+      utils.tasks.getAll.invalidate()
+      utils.analytics.getTaskWidgets.invalidate()
+      toast.success("Задача удалена")
+    },
+    onError: (err) => {
+      toast.error(err.message)
     },
   })
 
@@ -277,6 +289,20 @@ export default function TasksPage() {
                       {priorityLabels[task.priority] ?? task.priority}
                     </span>
                     <StatusBadge kind="task" status={task.status} />
+                    {canWrite && <TaskEditor task={task} />}
+                    {canDelete && (
+                      <ConfirmDelete
+                        subject="задачу"
+                        name={task.title}
+                        ariaLabel={`Удалить задачу ${task.title}`}
+                        detail="Задача исчезнет из списков сделки и проекта."
+                        onConfirm={() => deleteTask.mutate({ id: task.id })}
+                        isPending={deleteTask.isPending}
+                      >
+                        <Trash2 className="mr-1 h-3 w-3" />
+                        Удалить
+                      </ConfirmDelete>
+                    )}
                     {canWrite && task.status !== "DONE" && (
                       <Button
                         size="sm"

@@ -58,7 +58,11 @@ function SelectContent({
 }) {
   return (
     <SelectPrimitive.Portal>
-      <SelectPrimitive.Positioner sideOffset={sideOffset} alignItemWithTrigger={false}>
+      <SelectPrimitive.Positioner
+        className="isolate z-50 outline-none"
+        sideOffset={sideOffset}
+        alignItemWithTrigger={false}
+      >
         <SelectPrimitive.Popup
           data-slot="select-content"
           className={cn(
