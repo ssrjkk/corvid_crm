@@ -2,8 +2,10 @@
 
 import { useState } from "react"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { RecordCardTitle } from "@/components/record-card-title"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -24,7 +26,7 @@ export default function ActivitiesPage() {
   const [content, setContent] = useState("")
   
   const utils = trpc.useUtils()
-  const { data: activities, isLoading } = trpc.activities.getAll.useQuery()
+  const { data: activities, isLoading, isError, refetch } = trpc.activities.getAll.useQuery()
   const createActivity = trpc.activities.create.useMutation({
     onSuccess: () => {
       utils.activities.getAll.invalidate()
@@ -51,15 +53,15 @@ export default function ActivitiesPage() {
   const getIcon = (activityType: string) => {
     switch (activityType) {
       case "CALL":
-        return <Phone className="h-4 w-4 shrink-0" />
+        return <Phone className="mt-0.5 h-4 w-4 shrink-0" />
       case "EMAIL":
-        return <Mail className="h-4 w-4 shrink-0" />
+        return <Mail className="mt-0.5 h-4 w-4 shrink-0" />
       case "MEETING":
-        return <Users className="h-4 w-4 shrink-0" />
+        return <Users className="mt-0.5 h-4 w-4 shrink-0" />
       case "MESSAGE":
-        return <MessageSquare className="h-4 w-4 shrink-0" />
+        return <MessageSquare className="mt-0.5 h-4 w-4 shrink-0" />
       default:
-        return <FileText className="h-4 w-4 shrink-0" />
+        return <FileText className="mt-0.5 h-4 w-4 shrink-0" />
     }
   }
 
@@ -89,7 +91,7 @@ export default function ActivitiesPage() {
                 <div className="grid gap-2">
                   <Label htmlFor="type">Тип</Label>
                   <Select value={type} onValueChange={(v: string) => setType(v)} items={activityTypeLabels}>
-                    <SelectTrigger>
+                    <SelectTrigger id="type">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -123,6 +125,8 @@ export default function ActivitiesPage() {
 
       {isLoading ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Загрузка…</p>
+      ) : isError ? (
+        <QueryError subject="активности" onRetry={refetch} />
       ) : (
         <div className="space-y-3">
           {activities?.length === 0 && (
@@ -132,12 +136,10 @@ export default function ActivitiesPage() {
             <Card key={activity.id}>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <CardTitle className="text-base flex min-w-0 items-center gap-2">
-                    {getIcon(activity.type)}
-                    <span className="min-w-0 break-words">
-                      {activity.title || (activityTypeLabels[activity.type] ?? activity.type)}
-                    </span>
-                  </CardTitle>
+                  <RecordCardTitle
+                    text={activity.title || (activityTypeLabels[activity.type] ?? activity.type)}
+                    icon={getIcon(activity.type)}
+                  />
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {format(new Date(activity.createdAt), "dd MMM yyyy HH:mm", { locale: ru })}
                   </span>

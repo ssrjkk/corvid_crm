@@ -118,6 +118,38 @@ async function main() {
     console.log("created: INV-0001 с двумя позициями")
   }
 
+  // Демо-лид: /leads раньше был пуст всегда — заявки создаёт только вебхук verso,
+  // и ни e2e, ни человек в CI не видели страницу с данными. Формат meta — тот же
+  // конверт, что пишет verso-webhook (parseSubmissionEvent).
+  const leadCount = db.prepare("SELECT COUNT(*) AS c FROM Lead").get().c
+  if (leadCount === 0) {
+    const meta = JSON.stringify({
+      formId: null,
+      formSlug: "zayavka",
+      formName: "Заявка на услугу",
+      fields: {
+        name: "Ирина Соколова",
+        email: "irina@romashka.studio",
+        phone: "+7 926 555-31-22",
+        message: "Нужен редизайн лендинга и подключение приёма заявок.",
+      },
+    })
+    db.prepare(
+      "INSERT INTO Lead (id, sourceEventId, name, email, phone, telegram, message, meta, status, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'NEW', ?, ?)"
+    ).run(
+      genId(),
+      "demo-submission-0001",
+      "Ирина Соколова",
+      "irina@romashka.studio",
+      "+7 926 555-31-22",
+      "Нужен редизайн лендинга и подключение приёма заявок.",
+      meta,
+      now(),
+      now()
+    )
+    console.log("created: демо-лид")
+  }
+
   db.close()
   console.log("seed ok")
 }

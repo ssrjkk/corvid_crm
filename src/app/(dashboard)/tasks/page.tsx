@@ -3,8 +3,10 @@
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { RecordCardTitle } from "@/components/record-card-title"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -18,7 +20,7 @@ import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
 import { downloadCsv } from "@/lib/csv"
-import { priorityLabels, priorityToneClass, taskStatusLabels } from "@/lib/labels"
+import { priorityLabels, priorityToneClass, taskStatusLabels, dateOnlyAnchor, isoDateOnly, isoLocalDay } from "@/lib/labels"
 
 export default function TasksPage() {
   const { canWrite } = usePermissions()
@@ -32,7 +34,7 @@ export default function TasksPage() {
   const [dueTo, setDueTo] = useState("")
   
   const utils = trpc.useUtils()
-  const { data: tasks, isLoading } = trpc.tasks.getAll.useQuery()
+  const { data: tasks, isLoading, isError, refetch } = trpc.tasks.getAll.useQuery()
   const createTask = trpc.tasks.create.useMutation({
     onSuccess: () => {
       utils.tasks.getAll.invalidate()
@@ -70,14 +72,13 @@ export default function TasksPage() {
       if (statusFilter !== "ALL" && task.status !== statusFilter) return false
       if (priorityFilter !== "ALL" && task.priority !== priorityFilter) return false
       if (dueFrom || dueTo) {
-        if (!task.dueDate) return false
-        const due = new Date(task.dueDate)
-        if (dueFrom && due < new Date(dueFrom)) return false
-        if (dueTo) {
-          const end = new Date(dueTo)
-          end.setHours(23, 59, 59, 999)
-          if (due > end) return false
-        }
+        // «гггг-мм-дд» сравниваются лексикочески = хронологически; сравнение
+        // мгновенных значений с локальной полуночью съедает сутки в зонах
+        // западнее UTC и тащит в выборку день «по».
+        const due = isoDateOnly(task.dueDate)
+        if (!due) return false
+        if (dueFrom && due < dueFrom) return false
+        if (dueTo && due > dueTo) return false
       }
       return true
     })
@@ -106,10 +107,10 @@ export default function TasksPage() {
         task.description ?? "",
         taskStatusLabels[task.status] ?? task.status,
         priorityLabels[task.priority] ?? task.priority,
-        task.dueDate ? new Date(task.dueDate).toISOString().slice(0, 10) : "",
+        isoDateOnly(task.dueDate),
         task.deal?.title ?? "",
         task.project?.name ?? "",
-        new Date(task.createdAt).toISOString().slice(0, 10),
+        isoLocalDay(task.createdAt),
       ]),
     ])
     toast.success("CSV экспортирован")
@@ -129,7 +130,7 @@ export default function TasksPage() {
           </Button>
           <FilterSheet activeCount={activeFilterCount} onReset={resetFilters}>
             <div className="grid gap-2">
-              <Label>Статус</Label>
+              <Label htmlFor="tasks-status-filter">Статус</Label>
               <Select
                 value={statusFilter}
                 onValueChange={(next: string) => setStatusFilter(next)}
@@ -142,7 +143,7 @@ export default function TasksPage() {
                   CANCELLED: "Отменено",
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="tasks-status-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -156,7 +157,7 @@ export default function TasksPage() {
               </Select>
             </div>
             <div className="grid gap-2">
-              <Label>Приоритет</Label>
+              <Label htmlFor="tasks-priority-filter">Приоритет</Label>
               <Select
                 value={priorityFilter}
                 onValueChange={(next: string) => setPriorityFilter(next)}
@@ -168,7 +169,7 @@ export default function TasksPage() {
                   URGENT: "Срочный",
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="tasks-priority-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -245,6 +246,8 @@ export default function TasksPage() {
 
       {isLoading ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Загрузка задач…</p>
+      ) : isError ? (
+        <QueryError subject="задачи" onRetry={refetch} />
       ) : (
         <>
           {filteredTasks?.length === 0 && (
@@ -256,17 +259,19 @@ export default function TasksPage() {
           )}
           <div className="space-y-2">
             {filteredTasks?.map((task) => (
-            <Card key={task.id}>
+            <Card key={task.id} className="min-w-0">
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <CardTitle className="text-base flex min-w-0 items-center gap-2">
-                    {task.status === "DONE" ? (
-                      <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Clock className="h-5 w-5 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="min-w-0 break-words">{task.title}</span>
-                  </CardTitle>
+                  <RecordCardTitle
+                    text={task.title}
+                    icon={
+                      task.status === "DONE" ? (
+                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Clock className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+                      )
+                    }
+                  />
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`text-xs font-medium ${priorityToneClass(task.priority)}`}>
                       {priorityLabels[task.priority] ?? task.priority}
@@ -287,17 +292,30 @@ export default function TasksPage() {
               </CardHeader>
               <CardContent className="pt-0">
                 {task.description && (
-                  <p className="text-sm text-muted-foreground mb-2">{task.description}</p>
+                  <p className="text-sm text-muted-foreground mb-2 [overflow-wrap:anywhere]">
+                    {task.description}
+                  </p>
                 )}
                 <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
                   {task.dueDate && (
                     <div className="flex items-center gap-1">
                       <Calendar className="h-4 w-4" />
-                      {format(new Date(task.dueDate), "dd MMM yyyy", { locale: ru })}
+                      {format(dateOnlyAnchor(task.dueDate), "dd MMM yyyy", { locale: ru })}
                     </div>
                   )}
-                  {task.deal && <span>Сделка: {task.deal.title}</span>}
-                  {task.project && <span>Проект: {task.project.name}</span>}
+                  {/* flex-элемент без min-w-0 не сжимается ниже min-content, а в
+                      min-content «break-word» не участвует — неделимое название
+                      сделки на 390px распирало карточку до scrollWidth 497. */}
+                  {task.deal && (
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      Сделка: {task.deal.title}
+                    </span>
+                  )}
+                  {task.project && (
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      Проект: {task.project.name}
+                    </span>
+                  )}
                 </div>
               </CardContent>
             </Card>

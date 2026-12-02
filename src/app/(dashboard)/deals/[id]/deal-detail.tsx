@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/status-badge"
@@ -49,7 +50,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 import { ActivityTimeline } from "@/components/detail/activity-timeline"
-import { formatDate, formatMoney, priorityLabels, taskStatusLabels, activityTypeLabels } from "@/lib/labels"
+import { formatDate, formatDateOnly, formatMoney, priorityLabels, taskStatusLabels, activityTypeLabels } from "@/lib/labels"
 import { formatCustomValue } from "@/lib/custom-fields"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
@@ -64,10 +65,15 @@ type Contact = RouterOutputs["contacts"]["getAll"][number]
 export default function DealDetail({ dealId }: { dealId: string }) {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: deal, isLoading } = trpc.deals.getById.useQuery({ id: dealId })
-  const { data: stages = [] } = trpc.pipeline.getStages.useQuery()
-  const { data: companies = [] } = trpc.companies.getAll.useQuery()
-  const { data: contacts = [] } = trpc.contacts.getAll.useQuery()
+  const { data: deal, isLoading, isError, refetch } = trpc.deals.getById.useQuery({ id: dealId })
+  const { data: stages = [], isError: stagesFailed, refetch: refetchStages } = trpc.pipeline.getStages.useQuery()
+  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
+  const { data: contacts = [], isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery()
+  const failedLookups = [
+    stagesFailed ? "этапы" : null,
+    companiesFailed ? "компании" : null,
+    contactsFailed ? "контакты" : null,
+  ].filter((value): value is string => value !== null)
 
   const [taskOpen, setTaskOpen] = useState(false)
   const [taskTitle, setTaskTitle] = useState("")
@@ -132,6 +138,18 @@ export default function DealDetail({ dealId }: { dealId: string }) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка сделки...</div>
   }
 
+  // Сбой запроса иначе попадает в ветку «не найдена» и убеждает, что сделки нет.
+  if (isError) {
+    return (
+      <div className="space-y-4 py-6">
+        <QueryError subject="сделку" onRetry={refetch} />
+        <Button nativeButton={false} variant="outline" render={<Link href="/deals" />}>
+          Вернуться к сделкам
+        </Button>
+      </div>
+    )
+  }
+
   if (!deal) {
     return (
       <div className="space-y-4 py-10 text-center">
@@ -185,6 +203,12 @@ export default function DealDetail({ dealId }: { dealId: string }) {
                 stages={stages}
                 companies={companies}
                 contacts={contacts}
+                failedLookups={failedLookups}
+                onRetryLookups={() => {
+                  refetchStages()
+                  refetchCompanies()
+                  refetchContacts()
+                }}
                 onDone={() => setEditOpen(false)}
               />
             )}
@@ -341,13 +365,13 @@ export default function DealDetail({ dealId }: { dealId: string }) {
                           />
                         </div>
                         <div className="grid gap-2">
-                          <Label>Приоритет</Label>
+                          <Label htmlFor="task-priority">Приоритет</Label>
                           <Select
                             value={taskPriority}
                             onValueChange={(value: string) => setTaskPriority(value)}
                             items={priorityLabels}
                           >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger id="task-priority" className="w-full">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -389,7 +413,7 @@ export default function DealDetail({ dealId }: { dealId: string }) {
                           {task.dueDate && (
                             <>
                               <span>·</span>
-                              <span>до {formatDate(task.dueDate)}</span>
+                              <span>до {formatDateOnly(task.dueDate)}</span>
                             </>
                           )}
                         </div>
@@ -440,9 +464,9 @@ export default function DealDetail({ dealId }: { dealId: string }) {
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                       <div className="grid gap-2">
-                        <Label>Тип</Label>
+                        <Label htmlFor="activity-type">Тип</Label>
                         <Select value={noteType} onValueChange={(value: string) => setNoteType(value)} items={activityTypeLabels}>
-                          <SelectTrigger className="w-full">
+                          <SelectTrigger id="activity-type" className="w-full">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -555,12 +579,16 @@ function DealEditForm({
   stages,
   companies,
   contacts,
+  failedLookups,
+  onRetryLookups,
   onDone,
 }: {
   deal: Deal
   stages: Stage[]
   companies: Company[]
   contacts: Contact[]
+  failedLookups: string[]
+  onRetryLookups: () => void
   onDone: () => void
 }) {
   const utils = trpc.useUtils()
@@ -610,6 +638,15 @@ function DealEditForm({
         <SheetTitle>Редактирование сделки</SheetTitle>
         <SheetDescription>Изменения сохранятся без перехода на другую страницу</SheetDescription>
       </SheetHeader>
+      {failedLookups.length > 0 && (
+        <div className="px-4">
+          <QueryError
+            subject="справочники"
+            detail={`Не загрузились: ${failedLookups.join(", ")}. Привязать сделку к ним не получится.`}
+            onRetry={onRetryLookups}
+          />
+        </div>
+      )}
       <div className="flex-1 space-y-4 overflow-y-auto px-4">
         <div className="grid gap-2">
           <Label htmlFor="edit-title">Название *</Label>
@@ -646,9 +683,9 @@ function DealEditForm({
           />
         </div>
           <div className="grid gap-2">
-            <Label>Валюта</Label>
+            <Label htmlFor="deal-currency">Валюта</Label>
             <Select value={currency} onValueChange={(next: string) => setCurrency(next)}>
-              <SelectTrigger className="w-full">
+              <SelectTrigger id="deal-currency" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -661,13 +698,13 @@ function DealEditForm({
         </div>
         <CustomFieldsEditor entityType="DEAL" values={customValues} onChange={setCustomValues} />
         <div className="grid gap-2">
-          <Label>Этап</Label>
+          <Label htmlFor="deal-stage">Этап</Label>
           <Select
             value={stageId}
             onValueChange={(next: string) => setStageId(next)}
             items={{ none: "Без этапа", ...Object.fromEntries(stages.map((stage) => [stage.id, stage.name])) }}
           >
-            <SelectTrigger className="w-full">
+            <SelectTrigger id="deal-stage" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -681,13 +718,13 @@ function DealEditForm({
           </Select>
         </div>
         <div className="grid gap-2">
-          <Label>Компания</Label>
+          <Label htmlFor="deal-company">Компания</Label>
           <Select
             value={companyId}
             onValueChange={(next: string) => setCompanyId(next)}
             items={{ none: "Без компании", ...Object.fromEntries(companies.map((company) => [company.id, company.name])) }}
           >
-            <SelectTrigger className="w-full">
+            <SelectTrigger id="deal-company" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -701,7 +738,7 @@ function DealEditForm({
           </Select>
         </div>
         <div className="grid gap-2">
-          <Label>Контакт</Label>
+          <Label htmlFor="deal-contact">Контакт</Label>
           <Select
             value={contactId}
             onValueChange={(next: string) => setContactId(next)}
@@ -715,7 +752,7 @@ function DealEditForm({
               ),
             }}
           >
-            <SelectTrigger className="w-full">
+            <SelectTrigger id="deal-contact" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

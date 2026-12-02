@@ -1,11 +1,12 @@
 import { Badge } from "@/components/ui/badge"
-import { dealBadge, invoiceBadge, projectBadge, taskBadge } from "@/lib/labels"
+import { dealBadge, invoiceBadge, leadBadge, projectBadge, taskBadge } from "@/lib/labels"
 
 const mappers = {
   deal: dealBadge,
   invoice: invoiceBadge,
   project: projectBadge,
   task: taskBadge,
+  lead: leadBadge,
 } as const
 
 export type StatusBadgeKind = keyof typeof mappers

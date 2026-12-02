@@ -1,10 +1,11 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { RecordCardTitle } from "@/components/record-card-title"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -13,7 +14,9 @@ import { Plus, Building2, Mail, Phone, Download } from "lucide-react"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
 import { downloadCsv } from "@/lib/csv"
+import { dayInRange, isoLocalDay } from "@/lib/labels"
 import { ImportCsvButton } from "@/components/import-csv-button"
+import { WebsiteLink } from "@/components/website-link"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
 
 export default function CompaniesPage() {
@@ -29,7 +32,7 @@ export default function CompaniesPage() {
   const [dateTo, setDateTo] = useState("")
   
   const utils = trpc.useUtils()
-  const { data: companies, isLoading } = trpc.companies.getAll.useQuery()
+  const { data: companies, isLoading, isError, refetch } = trpc.companies.getAll.useQuery()
   const createCompany = trpc.companies.create.useMutation({
     onSuccess: () => {
       utils.companies.getAll.invalidate()
@@ -67,13 +70,7 @@ export default function CompaniesPage() {
       ) {
         return false
       }
-      const created = new Date(company.createdAt)
-      if (dateFrom && created < new Date(dateFrom)) return false
-      if (dateTo) {
-        const end = new Date(dateTo)
-        end.setHours(23, 59, 59, 999)
-        if (created > end) return false
-      }
+      if (!dayInRange(isoLocalDay(company.createdAt), dateFrom, dateTo)) return false
       return true
     })
   }, [companies, search, dateFrom, dateTo])
@@ -98,7 +95,7 @@ export default function CompaniesPage() {
         company.address ?? "",
         company._count?.contacts ?? 0,
         company._count?.deals ?? 0,
-        new Date(company.createdAt).toISOString().slice(0, 10),
+        isoLocalDay(company.createdAt),
       ]),
     ])
     toast.success("CSV экспортирован")
@@ -204,6 +201,8 @@ export default function CompaniesPage() {
 
       {isLoading ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Загрузка…</p>
+      ) : isError ? (
+        <QueryError subject="компании" onRetry={refetch} />
       ) : (
         <>
           {filteredCompanies?.length === 0 && (
@@ -217,15 +216,11 @@ export default function CompaniesPage() {
             {filteredCompanies?.map((company) => (
             <Card key={company.id} className="min-w-0 transition-colors hover:border-primary/40">
               <CardHeader className="min-w-0">
-                <CardTitle className="flex min-w-0 items-start gap-2 text-lg">
-                  <Building2 className="mt-0.5 h-5 w-5 shrink-0" />
-                  <Link
-                    href={`/companies/${company.id}`}
-                    className="min-w-0 [overflow-wrap:anywhere] hover:underline"
-                  >
-                    {company.name}
-                  </Link>
-                </CardTitle>
+                <RecordCardTitle
+                  text={company.name}
+                  href={`/companies/${company.id}`}
+                  icon={<Building2 className="mt-0.5 h-5 w-5 shrink-0" />}
+                />
               </CardHeader>
               <CardContent className="min-w-0 space-y-2">
                 {company.email && (
@@ -241,16 +236,7 @@ export default function CompaniesPage() {
                   </div>
                 )}
                 {company.website && (
-                  <div className="min-w-0 truncate text-sm text-primary hover:underline">
-                    <a
-                      href={company.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block truncate"
-                    >
-                      {company.website}
-                    </a>
-                  </div>
+                  <WebsiteLink website={company.website} className="truncate" />
                 )}
                 <div className="break-words pt-2 text-xs text-muted-foreground">
                   Контактов: {company._count?.contacts || 0} • Сделок: {company._count?.deals || 0}

@@ -65,6 +65,12 @@ test.describe("a11y: авторизованная зона", () => {
     expect(await seriousViolations(page)).toEqual([])
   })
 
+  test("заявки без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/leads")
+    await expect(page.getByRole("heading", { name: "Заявки" })).toBeVisible()
+    expect(await seriousViolations(page)).toEqual([])
+  })
+
   test("настройки без serious/critical нарушений", async ({ page }) => {
     await page.goto("/settings")
     await expect(page.getByRole("heading", { name: "Настройки" })).toBeVisible()

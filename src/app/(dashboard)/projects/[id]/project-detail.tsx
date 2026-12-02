@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
@@ -47,8 +48,11 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 import {
+  dateOnlyAnchor,
   formatDate,
+  formatDateOnly,
   formatMoney,
+  isoDateOnly,
   priorityLabels,
   projectStatusLabels,
   taskStatusLabels,
@@ -59,17 +63,10 @@ type Project = NonNullable<RouterOutputs["projects"]["getById"]>
 
 // Бейдж статуса — единый <StatusBadge kind="project"> (семантика в @/lib/labels.ts).
 
-function toDateInput(value?: Date | string | null) {
-  if (!value) return ""
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ""
-  return date.toISOString().slice(0, 10)
-}
-
 export default function ProjectDetail({ projectId }: { projectId: string }) {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: project, isLoading } = trpc.projects.getById.useQuery({ id: projectId })
+  const { data: project, isLoading, isError, refetch } = trpc.projects.getById.useQuery({ id: projectId })
 
   const [taskOpen, setTaskOpen] = useState(false)
   const [taskTitle, setTaskTitle] = useState("")
@@ -107,6 +104,18 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
 
   if (isLoading) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка проекта...</div>
+  }
+
+  // Сбой запроса иначе попадает в ветку «не найден» и убеждает, что проекта нет.
+  if (isError) {
+    return (
+      <div className="space-y-4 py-6">
+        <QueryError subject="проект" onRetry={refetch} />
+        <Button nativeButton={false} variant="outline" render={<Link href="/projects" />}>
+          Вернуться к проектам
+        </Button>
+      </div>
+    )
   }
 
   if (!project) {
@@ -170,11 +179,11 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="flex items-center gap-2">
                   <CalendarDays className="h-4 w-4 text-muted-foreground" />
-                  Старт: {formatDate(project.startDate)}
+                  Старт: {formatDateOnly(project.startDate)}
                 </div>
                 <div className="flex items-center gap-2">
                   <CalendarDays className="h-4 w-4 text-muted-foreground" />
-                  Дедлайн: {formatDate(project.deadline)}
+                  Дедлайн: {formatDateOnly(project.deadline)}
                 </div>
               </div>
               <div className="text-muted-foreground">Создан: {formatDate(project.createdAt)}</div>
@@ -240,13 +249,13 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
                           />
                         </div>
                         <div className="grid gap-2">
-                          <Label>Приоритет</Label>
+                          <Label htmlFor="task-priority">Приоритет</Label>
                           <Select
                             value={taskPriority}
                             onValueChange={(value: string) => setTaskPriority(value)}
                             items={priorityLabels}
                           >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger id="task-priority" className="w-full">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -288,7 +297,7 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
                           {task.dueDate && (
                             <>
                               <span>·</span>
-                              <span>до {formatDate(task.dueDate)}</span>
+                              <span>до {formatDateOnly(task.dueDate)}</span>
                             </>
                           )}
                         </div>
@@ -360,15 +369,15 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
             <CardContent className="space-y-2 text-sm">
               <div className="flex items-center gap-2">
                 <CalendarDays className="h-4 w-4 text-muted-foreground" />
-                Старт: {formatDate(project.startDate)}
+                Старт: {formatDateOnly(project.startDate)}
               </div>
               <div className="flex items-center gap-2">
                 <CalendarDays className="h-4 w-4 text-muted-foreground" />
-                Дедлайн: {formatDate(project.deadline)}
+                Дедлайн: {formatDateOnly(project.deadline)}
               </div>
               {project.deadline && (
                 <div className="text-xs text-muted-foreground">
-                  {format(new Date(project.deadline), "dd MMMM yyyy", { locale: ru })}
+                  {format(dateOnlyAnchor(project.deadline), "dd MMMM yyyy", { locale: ru })}
                 </div>
               )}
             </CardContent>
@@ -384,8 +393,8 @@ function ProjectEditForm({ project, onDone }: { project: Project; onDone: () => 
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description ?? "")
   const [status, setStatus] = useState(project.status)
-  const [startDate, setStartDate] = useState(toDateInput(project.startDate))
-  const [deadline, setDeadline] = useState(toDateInput(project.deadline))
+  const [startDate, setStartDate] = useState(isoDateOnly(project.startDate))
+  const [deadline, setDeadline] = useState(isoDateOnly(project.deadline))
 
   const update = trpc.projects.update.useMutation({
     onSuccess: () => {
@@ -431,13 +440,13 @@ function ProjectEditForm({ project, onDone }: { project: Project; onDone: () => 
           />
         </div>
         <div className="grid gap-2">
-          <Label>Статус</Label>
+          <Label htmlFor="project-status">Статус</Label>
           <Select
             value={status}
             onValueChange={(value: string) => setStatus(value as Project["status"])}
             items={projectStatusLabels}
           >
-            <SelectTrigger className="w-full">
+            <SelectTrigger id="project-status" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

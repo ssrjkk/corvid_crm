@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth"
 import { prismaAdapter } from "better-auth/adapters/prisma"
+import { APIError } from "better-auth/api"
 import { prisma } from "./prisma"
 
 // Параноидально, но честно: дефолтный секрет только для dev.
@@ -10,12 +11,48 @@ if (!process.env.BETTER_AUTH_SECRET && process.env.NODE_ENV === "production") {
   throw new Error("BETTER_AUTH_SECRET обязателен в production (см. README)")
 }
 
+/** Код отказа регистрации: по нему ruAuthError отдаёт русский текст в тосте. */
+export const REGISTRATION_CLOSED_CODE = "SIGN_UP_CLOSED"
+
+/** Чистое решение гейта: 0 пользователей → null, ≥1 → APIError(403). */
+export function registrationError(userCount: number): APIError | null {
+  return userCount > 0
+    ? new APIError("FORBIDDEN", {
+        message: "Sign-up is closed: an owner account already exists",
+        code: REGISTRATION_CLOSED_CODE,
+      })
+    : null
+}
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "sqlite",
   }),
   emailAndPassword: {
     enabled: true,
+  },
+  /**
+   * Регистрация — бутстрап установки, а не постоянная дверь. Замер
+   * 2026-12-01: в src/server/routers ни одна процедура не фильтрует данные по
+   * ctx.user (единственное упоминание identity — users.me), то есть corvid
+   * однопользовательский: второй аккаунт читает ВСЕ сделки, счета и контакты,
+   * а по default-роли из prisma/schema.prisma (@default(ADMIN)) ещё и правит.
+   * На живой прод-сборке с пустой базой два POST /api/auth/sign-up/email
+   * подряд давали двух ADMIN — утверждение README «первый зарегистрированный
+   * получает роль ADMIN» было ложью. Граница: пока пользователей нет, вход
+   * свободен (иначе свежая установка не заводится); с первым же аккаунтом
+   * регистрация закрывается. message — английский, как у всех ошибок
+   * better-auth; русский текст подбирает RU_BY_CODE по коду (см. auth-errors).
+   */
+  databaseHooks: {
+    user: {
+      create: {
+        before: async () => {
+          const closed = registrationError(await prisma.user.count())
+          if (closed) throw closed
+        },
+      },
+    },
   },
   secret: process.env.BETTER_AUTH_SECRET || "corvid-crm-secret-key-change-in-production",
   baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",

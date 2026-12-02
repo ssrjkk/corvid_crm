@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowLeft, Building2, Mail, Phone, Pencil, Plus, Send, User as UserIcon } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { QueryError } from "@/components/query-error"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
@@ -51,8 +52,9 @@ type Company = RouterOutputs["companies"]["getAll"][number]
 export default function ContactDetail({ contactId }: { contactId: string }) {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: contact, isLoading } = trpc.contacts.getById.useQuery({ id: contactId })
-  const { data: companies = [] } = trpc.companies.getAll.useQuery()
+  const { data: contact, isLoading, isError, refetch } = trpc.contacts.getById.useQuery({ id: contactId })
+  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
+  const failedLookups = companiesFailed ? ["компании"] : []
 
   const [noteOpen, setNoteOpen] = useState(false)
   const [noteType, setNoteType] = useState("NOTE")
@@ -75,6 +77,18 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
 
   if (isLoading) {
     return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка контакта...</div>
+  }
+
+  // Сбой запроса иначе попадает в ветку «не найдён» и убеждает, что контакта нет.
+  if (isError) {
+    return (
+      <div className="space-y-4 py-6">
+        <QueryError subject="контакт" onRetry={refetch} />
+        <Button nativeButton={false} variant="outline" render={<Link href="/contacts" />}>
+          Вернуться к контактам
+        </Button>
+      </div>
+    )
   }
 
   if (!contact) {
@@ -118,6 +132,8 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
               <ContactEditForm
                 contact={contact}
                 companies={companies}
+                failedLookups={failedLookups}
+                onRetryLookups={refetchCompanies}
                 onDone={() => setEditOpen(false)}
               />
             )}
@@ -187,9 +203,9 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                       <div className="grid gap-2">
-                        <Label>Тип</Label>
+                        <Label htmlFor="activity-type">Тип</Label>
                         <Select value={noteType} onValueChange={(value: string) => setNoteType(value)} items={activityTypeLabels}>
-                          <SelectTrigger className="w-full">
+                          <SelectTrigger id="activity-type" className="w-full">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -245,7 +261,7 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
               {contact.email && (
                 <a
                   href={`mailto:${contact.email}`}
-                  className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere] hover:underline"
+                  className="flex min-w-0 items-center gap-2 font-mono [overflow-wrap:anywhere] hover:underline"
                 >
                   <Mail className="h-4 w-4 shrink-0 text-muted-foreground" />
                   {contact.email}
@@ -254,7 +270,7 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
               {contact.phone && (
                 <a
                   href={`tel:${contact.phone}`}
-                  className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere] hover:underline"
+                  className="flex min-w-0 items-center gap-2 font-mono [overflow-wrap:anywhere] hover:underline"
                 >
                   <Phone className="h-4 w-4 shrink-0 text-muted-foreground" />
                   {contact.phone}
@@ -316,10 +332,14 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
 function ContactEditForm({
   contact,
   companies,
+  failedLookups,
+  onRetryLookups,
   onDone,
 }: {
   contact: Contact
   companies: Company[]
+  failedLookups: string[]
+  onRetryLookups: () => void
   onDone: () => void
 }) {
   const utils = trpc.useUtils()
@@ -365,6 +385,15 @@ function ContactEditForm({
         <SheetTitle>Редактирование контакта</SheetTitle>
         <SheetDescription>Обновите данные контактного лица</SheetDescription>
       </SheetHeader>
+      {failedLookups.length > 0 && (
+        <div className="px-4">
+          <QueryError
+            subject="справочники"
+            detail={`Не загрузились: ${failedLookups.join(", ")}. Привязать контакт к ним не получится.`}
+            onRetry={onRetryLookups}
+          />
+        </div>
+      )}
       <div className="flex-1 space-y-4 overflow-y-auto px-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="grid gap-2">
@@ -411,13 +440,13 @@ function ContactEditForm({
           />
         </div>
         <div className="grid gap-2">
-          <Label>Компания</Label>
+          <Label htmlFor="contact-company">Компания</Label>
           <Select
             value={companyId}
             onValueChange={(next: string) => setCompanyId(next)}
             items={{ none: "Без компании", ...Object.fromEntries(companies.map((company) => [company.id, company.name])) }}
           >
-            <SelectTrigger className="w-full">
+            <SelectTrigger id="contact-company" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

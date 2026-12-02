@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { QueryError } from "@/components/query-error"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -22,12 +23,13 @@ import { customEntityTypeLabels, customFieldTypeLabels, fieldOptions } from "@/l
 import { businessPresets } from "@/lib/business-presets"
 import type { CustomEntityType, CustomFieldType } from "@/generated/prisma/client"
 import { usePermissions } from "@/lib/use-permissions"
+import { ConfirmDelete } from "@/components/confirm-delete"
 
 export default function SettingsPage() {
   // Правка этапов воронки — adminProcedure на сервере, гейт в UI должен совпадать.
   const { canDelete } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: stages = [], isLoading } = trpc.pipeline.getStages.useQuery()
+  const { data: stages = [], isLoading, isError: stagesFailed, refetch: refetchStages } = trpc.pipeline.getStages.useQuery()
 
   // <input type="color"> требует hex — это исключение из правила токенов, не UI-хардкод.
   const [newName, setNewName] = useState("")
@@ -85,7 +87,7 @@ export default function SettingsPage() {
 
   // ===== Кастомные поля (V32/V33 «Универсальность») =====
   const [fieldEntityType, setFieldEntityType] = useState<CustomEntityType>("DEAL")
-  const { data: fields = [], isLoading: fieldsLoading } = trpc.customFields.getAll.useQuery({
+  const { data: fields = [], isLoading: fieldsLoading, isError: fieldsFailed, refetch: refetchFields } = trpc.customFields.getAll.useQuery({
     entityType: fieldEntityType,
   })
 
@@ -347,11 +349,13 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Этапы воронки ({stages.length})</CardTitle>
+          <CardTitle>Этапы воронки ({stagesFailed ? "—" : stages.length})</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {isLoading ? (
             <p className="text-sm text-muted-foreground">Загрузка…</p>
+          ) : stagesFailed ? (
+            <QueryError subject="этапы воронки" onRetry={refetchStages} />
           ) : (
             stages.map((stage, index) => (
               <div
@@ -404,19 +408,19 @@ export default function SettingsPage() {
 
                 {canDelete && editingId !== stage.id && (
                   <div className="flex items-center gap-1">
-                    <Button size="icon" variant="ghost" aria-label="Выше" disabled={index === 0 || reorder.isPending} onClick={() => move(index, -1)}>
+                    <Button size="icon" variant="ghost" aria-label={`Переместить этап «${stage.name}» выше`} disabled={index === 0 || reorder.isPending} onClick={() => move(index, -1)}>
                       <ChevronUp className="h-4 w-4" />
                     </Button>
-                    <Button size="icon" variant="ghost" aria-label="Ниже" disabled={index === stages.length - 1 || reorder.isPending} onClick={() => move(index, 1)}>
+                    <Button size="icon" variant="ghost" aria-label={`Переместить этап «${stage.name}» ниже`} disabled={index === stages.length - 1 || reorder.isPending} onClick={() => move(index, 1)}>
                       <ChevronDown className="h-4 w-4" />
                     </Button>
-                    <Button size="icon" variant="ghost" aria-label="Изменить" onClick={() => startEdit(stage)}>
+                    <Button size="icon" variant="ghost" aria-label={`Изменить этап «${stage.name}»`} onClick={() => startEdit(stage)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
                     <Button
                       size="icon"
                       variant="ghost"
-                      aria-label={`Удалить ${stage.name}`}
+                      aria-label={`Удалить этап «${stage.name}»`}
                       disabled={stage.deals.length > 0 || removeStage.isPending}
                       onClick={() => removeStage.mutate({ id: stage.id })}
                     >
@@ -509,12 +513,14 @@ export default function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>
-            Поля ({customEntityTypeLabels[fieldEntityType]}): {fields.length}
+            Поля ({customEntityTypeLabels[fieldEntityType]}): {fieldsFailed ? "—" : fields.length}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {fieldsLoading ? (
             <p className="text-sm text-muted-foreground">Загрузка…</p>
+          ) : fieldsFailed ? (
+            <QueryError subject="кастомные поля" onRetry={refetchFields} />
           ) : fields.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               Полей пока нет — сделка собирается из базовых свойств
@@ -582,7 +588,7 @@ export default function SettingsPage() {
                     <Button
                       size="icon"
                       variant="ghost"
-                      aria-label="Выше"
+                      aria-label={`Переместить поле «${field.label}» выше`}
                       disabled={index === 0 || reorderFields.isPending}
                       onClick={() => moveField(index, -1)}
                     >
@@ -591,7 +597,7 @@ export default function SettingsPage() {
                     <Button
                       size="icon"
                       variant="ghost"
-                      aria-label="Ниже"
+                      aria-label={`Переместить поле «${field.label}» ниже`}
                       disabled={index === fields.length - 1 || reorderFields.isPending}
                       onClick={() => moveField(index, 1)}
                     >
@@ -600,20 +606,23 @@ export default function SettingsPage() {
                     <Button
                       size="icon"
                       variant="ghost"
-                      aria-label={`Изменить ${field.label}`}
+                      aria-label={`Изменить поле «${field.label}»`}
                       onClick={() => startFieldEdit(field)}
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button
+                    <ConfirmDelete
+                      subject="поле"
+                      name={field.label}
+                      detail={`Сохранённые значения поля будут удалены во всех записях типа «${customEntityTypeLabels[field.entityType]}». Действие необратимо.`}
+                      onConfirm={() => removeField.mutate({ id: field.id })}
+                      isPending={removeField.isPending}
                       size="icon"
                       variant="ghost"
-                      aria-label={`Удалить ${field.label}`}
-                      disabled={removeField.isPending}
-                      onClick={() => removeField.mutate({ id: field.id })}
+                      ariaLabel={`Удалить поле «${field.label}»`}
                     >
                       <Trash2 className="h-4 w-4" />
-                    </Button>
+                    </ConfirmDelete>
                   </div>
                 )}
               </div>
