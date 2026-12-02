@@ -82,3 +82,162 @@ describe("leads.setStatus", () => {
     }
   })
 })
+
+/** Заявка без следов конвертации — чистый вход для leads.convert. */
+async function seedIntake(overrides: Partial<{ name: string; email: string; phone: string; message: string; status: string }> = {}) {
+  return prisma.lead.create({
+    data: {
+      name: overrides.name ?? "Ирина Соколова",
+      email: overrides.email ?? `irina-${Math.random().toString(36).slice(2)}@romashka.studio`,
+      phone: overrides.phone ?? "+7 926 555-31-22",
+      message: overrides.message ?? "Нужен редизайн лендинга.",
+      status: (overrides.status ?? "NEW") as never,
+    },
+  })
+}
+
+describe("leads.create", () => {
+  it("ручная заявка появляется в списке новой и без sourceEventId", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await caller.leads.create({
+      name: "Пётр Первый",
+      email: "petr@example.ru",
+      message: "Нужен сайт-визитка",
+    })
+    expect(lead.status).toBe("NEW")
+    expect(lead.sourceEventId).toBeNull()
+    const list = await caller.leads.getAll()
+    expect(list.find((l) => l.id === lead.id)?.name).toBe("Пётр Первый")
+  })
+
+  it("пустая форма отклоняется и не пишет строку", async () => {
+    const caller = makeCaller("ADMIN")
+    const before = await prisma.lead.count()
+    let message = ""
+    await caller.leads
+      .create({ name: "   ", email: "", message: "" })
+      .catch((e: { message: string }) => {
+        message = e.message
+      })
+    expect(await prisma.lead.count(), "заявка всё равно записана").toBe(before)
+    // Русская формулировка refine, а не английский дефолт zod.
+    expect(message).toMatch(/хотя бы/)
+  })
+
+  it("кривой e-mail — BAD_REQUEST", async () => {
+    const caller = makeCaller("ADMIN")
+    await expect(caller.leads.create({ name: "Без почты", email: "not-an-email" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    })
+  })
+
+  it("VIEWER не может заводить заявки", async () => {
+    const caller = makeCaller("VIEWER")
+    await expect(caller.leads.create({ name: "Зритель" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    })
+  })
+})
+
+describe("leads.convert", () => {
+  it("создаёт контакт и сделку на первом этапе и связывает их с лидом", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await seedIntake()
+    const firstStage = await prisma.pipelineStage.findFirstOrThrow({ orderBy: { order: "asc" } })
+
+    const converted = await caller.leads.convert({ id: lead.id })
+
+    expect(converted.status).toBe("CONVERTED")
+    expect(converted.contact?.firstName).toBe("Ирина")
+    expect(converted.contact?.lastName).toBe("Соколова")
+    expect(converted.contact?.email).toBe(lead.email)
+    expect(converted.contact?.phone).toBe("+7 926 555-31-22")
+    expect(converted.deal?.title).toBe("Заявка: Ирина Соколова")
+    expect(converted.deal?.stageId).toBe(firstStage.id)
+    expect(converted.deal?.contactId).toBe(converted.contact?.id)
+    expect(converted.deal?.description).toBe("Нужен редизайн лендинга.")
+
+    // Связь обязана жить в базе, а не только в ответе мутации.
+    const stored = await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })
+    expect(stored.contactId).toBe(converted.contact?.id)
+    expect(stored.dealId).toBe(converted.deal?.id)
+    const contact = await prisma.contact.findUniqueOrThrow({
+      where: { id: converted.contact!.id },
+      include: { deals: true },
+    })
+    expect(contact.deals.map((d) => d.id)).toContain(converted.deal?.id)
+  })
+
+  it("заявка без имени получает контакт из e-mail, а не падает", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await seedIntake({ name: "", email: "zolotoy@example.ru" })
+    const converted = await caller.leads.convert({ id: lead.id })
+    expect(converted.contact?.firstName).toBe("zolotoy")
+    expect(converted.contact?.lastName).toBeNull()
+  })
+
+  it("второй клик — CONFLICT, вторая сделка не появляется", async () => {
+    const caller = makeCaller("ADMIN")
+    // Заявка без e-mail: иначе отказ обеспечивался бы только дедупом контакта,
+    // и гейт статуса можно было бы удалить, не заметив этого (мутация M20).
+    const lead = await seedIntake({ email: "" })
+    await caller.leads.convert({ id: lead.id })
+    const deals = await prisma.deal.count()
+    const contacts = await prisma.contact.count()
+
+    await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "CONFLICT" })
+
+    expect(await prisma.deal.count(), "повторная конвертация породила сделку").toBe(deals)
+    expect(await prisma.contact.count(), "повторная конвертация породила контакт").toBe(contacts)
+  })
+
+  it("дубль контакта по e-mail — CONFLICT и ни одной новой записи", async () => {
+    const caller = makeCaller("ADMIN")
+    await prisma.contact.create({ data: { firstName: "Двойник", email: "dup@example.ru" } })
+    const lead = await seedIntake({ name: "Двойник", email: "dup@example.ru" })
+    const deals = await prisma.deal.count()
+    const contacts = await prisma.contact.count()
+
+    await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "CONFLICT" })
+
+    expect(await prisma.deal.count()).toBe(deals)
+    expect(await prisma.contact.count()).toBe(contacts)
+    // Отказ не должен «съесть» заявку: она остаётся NEW и конвертируется потом.
+    const stored = await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })
+    expect(stored.status).toBe("NEW")
+    expect(stored.contactId).toBeNull()
+    expect(stored.dealId).toBeNull()
+  })
+
+  it("дубль ловится и когда в заявке e-mail в другом регистре", async () => {
+    const caller = makeCaller("ADMIN")
+    await prisma.contact.create({ data: { firstName: "Регистр", email: "irina@mail.ru" } })
+    const lead = await seedIntake({ name: "Регистр", email: "IRINA@Mail.RU" })
+    await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "CONFLICT" })
+    expect(await prisma.deal.findFirst({ where: { title: "Заявка: Регистр" } })).toBeNull()
+  })
+
+  it("отклонённая заявка не конвертируется", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await seedIntake({ status: "LOST" })
+    await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "BAD_REQUEST" })
+  })
+
+  it("лид с уже привязанной сделкой не порождает дубль", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await seedLead()
+    await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "CONFLICT" })
+  })
+
+  it("несуществующая заявка — NOT_FOUND", async () => {
+    const caller = makeCaller("ADMIN")
+    await expect(caller.leads.convert({ id: "net-takoy" })).rejects.toMatchObject({ code: "NOT_FOUND" })
+  })
+
+  it("VIEWER не может конвертировать", async () => {
+    const caller = makeCaller("VIEWER")
+    const lead = await seedIntake()
+    await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "FORBIDDEN" })
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } }).then((l) => l.status)).toBe("NEW")
+  })
+})

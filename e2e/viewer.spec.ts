@@ -112,11 +112,14 @@ test.describe("Роль VIEWER: только чтение", () => {
         content: "Запись для проверки гейта canDelete.",
       })
       await mutate(admin, "tasks.create", { title: `${MARKER}-задача` })
-      // Проект обязана иметь сделку-основание: берём демо-сделку, а не свою.
+      // Проект обязан иметь сделку-основание — свою, а не демо: параллельный
+      // worker (разрушительный круг сделок) снимает чужую запись между чтением
+      // списка и create, и вместо проверки гейта получается FK → 500.
+      await mutate(admin, "deals.create", { title: `${MARKER}-основа` })
       const dealId = (await rows(admin, "deals")).find(
-        (row) => row.title !== `${MARKER}-сделка`,
+        (row) => row.title === `${MARKER}-основа`,
       )?.id
-      expect(dealId, "нет ни одной сделки — seed-demo не применён").toBeTruthy()
+      expect(dealId, "сделка-основание не создалась").toBeTruthy()
       await mutate(admin, "projects.create", { name: `${MARKER}-проект`, dealId })
 
       for (const surface of SURFACES) {
