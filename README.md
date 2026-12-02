@@ -22,6 +22,11 @@ analytics in one application. The full Russian documentation is in
 - Clients and companies with CSV import/export.
 - Task list and Kanban board, calendar and project deadlines.
 - Business templates, custom pipeline stages and custom fields.
+- Signed lead intake from a Verso form: `POST /api/webhooks/verso` verifies the
+  HMAC signature, creates the lead idempotently and notifies Telegram. Leads are
+  read on `/leads`, where ADMIN/MANAGER change their status. An activity record
+  is written only when delivery fails (`SKIPPED`/`FAILED`); a sent alert leaves
+  no row.
 - Command palette with global search.
 - Light and dark themes.
 - ADMIN, MANAGER and VIEWER roles.
@@ -39,8 +44,12 @@ npm run db:seed-demo
 ```
 
 Set `DATABASE_URL`, `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` in `.env`.
-The first user registered through `/sign-up` becomes ADMIN. Demo credentials are
-documented in the Russian README; change them before any shared deployment.
+Registration is bootstrap-only: while the database has no users `/sign-up` is open and the first
+account becomes ADMIN (the schema default). Once an owner exists `/sign-up` answers
+`403 SIGN_UP_CLOSED` and the form shows the reason as a toast — Corvid is single-tenant, rows are
+not filtered by owner, so a second self-registered account would read the first one's deals,
+invoices and contacts. Add further accounts through the database or `npm run db:seed-demo`.
+Demo credentials are documented in the Russian README; change them before any shared deployment.
 
 ## Checks
 
@@ -77,8 +86,29 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
 
 - Server-side role guards; the UI is not a trust boundary.
 - Production fails closed without `BETTER_AUTH_SECRET`.
-- Security headers and CSP are checked by E2E tests.
+- Security headers are pinned by an E2E test that compares the live
+  `Content-Security-Policy` for equality with `CSP_HEADER` in `next.config.ts`, not for a
+  substring. The policy is `default-src 'self'; script-src 'self' 'unsafe-inline';
+  style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self';
+  connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self';
+  form-action 'self'; upgrade-insecure-requests'. `script-src 'self' 'unsafe-inline'` is a
+  deliberate fallback, not an oversight: a nonce-based policy needs dynamic rendering of
+  every route, which is incompatible with Cache Components/PPR (the build is static), and
+  Next.js hydration emits inline scripts — measured 2026-12-01: 16 on `/dashboard`, 19 on
+  `/`, and the same E2E test compares both counts with the build under test. `unsafe-eval`
+  is absent from the production header and asserted separately.
+- Experimental `sri` adds `integrity=sha256` to some chunk tags, not all: measured 6 of 21
+  `<script src>` tags on `/dashboard`, 6 of 15 on `/`, and 0 of 1 stylesheet — the E2E run
+  compares these same pairs against a live measurement of the build under test, so a changed
+  build turns the test red instead of leaving the docs stale. Every chunk is
+  served from the same origin that `script-src 'self'` already allows, so SRI here hardens the
+  supply chain rather than bounding script execution — the execution boundary is the policy.
 - CSV formula injection is neutralized and imports are size-limited.
+- The Verso intake endpoint requires an HMAC-SHA256 signature over the exact
+  body, rejects stale and far-future timestamps, caps the payload, is
+  idempotent on `sourceEventId` and fails closed when the secret is unset.
+  Submission text is stored and rendered as data, never as HTML or Telegram
+  markup.
 - Dependency audit and schema drift checks run in CI.
 
 ## Deployment
