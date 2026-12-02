@@ -1,0 +1,49 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (.evidence/corvid-w4/vitest.scale.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+stdout | tests/server/scale-measure.ts
+замер посев 100 этапов: 77 мс
+
+stdout | tests/server/scale-measure.ts
+замер посев 50 полей: 24 мс
+
+stdout | tests/server/scale-measure.ts
+замер посев 10000 сделок: 1728 мс
+
+stdout | tests/server/scale-measure.ts
+замер посев 50000 значений полей: 6309 мс
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > список остаётся страницей, а счётчик — правдой
+замер deals.getAll (страница по умолчанию): 45 мс
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > список остаётся страницей, а счётчик — правдой
+замер deals.getAll (глубокая страница skip=9 950): 19 мс
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > экспорт ограничен, а кастомные поля читаются не по строке
+замер deals.exportCsv (10 000 строк под фильтром): 240 мс
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > экспорт ограничен, а кастомные поля читаются не по строке
+замер CSV: 662 КиБ
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > сто этапов и пятьдесят полей читаются одним запросом каждый
+замер pipeline.getStages (100 этапов): 125 мс
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > сто этапов и пятьдесят полей читаются одним запросом каждый
+замер customFields.getAll (50 полей): 3 мс
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > печатает цену прежнего неограниченного getAll
+замер старая форма: findMany без take: 190 мс
+
+stdout | tests/server/scale-measure.ts > масштаб 10 000 сделок (W4.5) > печатает цену прежнего неограниченного getAll
+замер старая форма: 10000 строк отдано
+
+ ✓ tests/server/scale-measure.ts (4 tests) 9277ms
+
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+   Start at  21:27:35
+   Duration  15.86s (tests 73%, import 25%, transform 2%)
+

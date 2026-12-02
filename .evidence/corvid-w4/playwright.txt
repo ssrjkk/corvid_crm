@@ -1,0 +1,13 @@
+[WebServer] ⚠ Warning: Next.js ignored package-lock.json in D:\httpsssrjkk.github.io\_v3\r7 because it is outside the current Git repository (D:\httpsssrjkk.github.io\_v3\r7\forms_intake\corvid).
+[WebServer]  To use this directory, set `outputFileTracingRoot` in your Next.js config.
+[WebServer] 
+
+Running 71 tests using 4 workers
+[WebServer] 2026-12-02T18:30:35.263Z WARN [Better Auth]: [better-auth] Warning: your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security. Generate one with `npx auth secret` or `openssl rand -base64 32`.
+[WebServer] 2026-12-02T18:30:35.263Z WARN [Better Auth]: [better-auth] Warning: your BETTER_AUTH_SECRET appears low-entropy. Use a randomly generated secret for production.
+·······[WebServer] 2026-12-02T18:30:46.698Z WARN [Better Auth]: Invalid password
+··SRI: 6/15 внешних чанков с integrity=sha256
+··SRI: /dashboard 6/22, / 6/15, стили 0/1
+инлайн-скрипты: /dashboard 16, / 19
+····························································
+  71 passed (1.4m)

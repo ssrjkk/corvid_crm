@@ -1,0 +1,48 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+ ❯ tests/server/invoice-overdue-parity.test.ts (9 tests | 1 failed) 602ms
+   ✓ просрочка: серверный cutoff = экранный день (3)
+     ✓ счётчик сводки совпадает с предикатом подсветки строки 40ms
+     ✓ срок сегодня — ещё не долг, завтра — тем более 9ms
+     ✓ оплаченный и черновик не попадают в долг 7ms
+   ❯ деньги сводки считаются по таблице, а не по странице (6)
+     × выставлено и получено — полные суммы в своих валютах 20ms
+     ✓ хранёный итог = invoiceTotal по позициям: список, печать и сводка — одно число 5ms
+     ✓ нулевая позиция даёт нулевой итог, а не NaN в сводке 11ms
+     ✓ без overdueBefore сводка берёт сегодняшний день и не падает 2ms
+     ✓ битый день отклоняется, а не съезжает на месяц вперёд 6ms
+     ✓ зритель видит ту же сводку, админ — тоже; гость — нет 5ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/server/invoice-overdue-parity.test.ts > деньги сводки считаются по таблице, а не по странице > выставлено и получено — полные суммы в своих валютах
+AssertionError: expected {} to deeply equal { RUB: 80000 }
+
+- Expected
++ Received
+
+- {
+-   "RUB": 80000,
+- }
++ {}
+
+ ❯ tests/server/invoice-overdue-parity.test.ts:112:37
+    110|     // «Выставлено» = все SENT: 10 000×3 + 25 000 + 5 000 в RUB и 80 0…
+    111|     expect(asMap(summary.issued)).toEqual({ RUB: 60000, USD: 80000 })
+    112|     expect(asMap(summary.received)).toEqual({ RUB: 80000 })
+       |                                     ^
+    113|   })
+    114|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 8 passed (9)
+   Start at  21:20:59
+   Duration  8.22s (import 85%, tests 11%, transform 4%)
+

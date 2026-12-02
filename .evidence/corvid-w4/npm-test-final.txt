@@ -1,0 +1,99 @@
+[33m(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.[39m
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mD:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid[39m
+
+ [32m✓[39m tests/server/seed-demo-idempotency.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 3567[2mms[22m[39m
+   [32m✓[39m seed-demo: повторный запуск и честный итог (W4.4) [2m(3)[22m
+     [33m[2m✓[22m[39m первый запуск наполняет базу, а не оставляет её пустой[33m 565[2mms[22m[39m
+     [33m[2m✓[22m[39m второй запуск не добавляет ни одной строки[33m 409[2mms[22m[39m
+ [32m✓[39m tests/server/invoice-overdue-parity.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 284[2mms[22m[39m
+ [32m✓[39m tests/unit/auth-secret.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 731[2mms[22m[39m
+   [32m✓[39m auth secret (fail-closed) [2m(2)[22m
+     [33m[2m✓[22m[39m в production без секрета падает сразу, а не раздаёт forgeable-сессии[33m 689[2mms[22m[39m
+ [32m✓[39m tests/server/tasks.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 283[2mms[22m[39m
+ [32m✓[39m tests/server/list-filters.test.ts [2m([22m[2m20 tests[22m[2m)[22m[33m 570[2mms[22m[39m
+ [32m✓[39m tests/server/paged-lists.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 441[2mms[22m[39m
+ [32m✓[39m tests/server/relations.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 418[2mms[22m[39m
+[90mstdout[2m | tests/server/procedure-matrix.test.ts[2m > [22m[2mМатрица прав на всех процедурах appRouter[2m > [22m[2mроутер перечислен целиком и непустой
+[22m[39m[procedure-matrix] процедур=62 queries=26 mutations=36
+
+ [32m✓[39m tests/server/procedure-matrix.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 340[2mms[22m[39m
+ [32m✓[39m tests/server/analytics.test.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 437[2mms[22m[39m
+ [32m✓[39m tests/server/custom-fields.test.ts [2m([22m[2m20 tests[22m[2m)[22m[33m 504[2mms[22m[39m
+ [32m✓[39m tests/server/leads.test.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 422[2mms[22m[39m
+ [32m✓[39m tests/server/presets.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 498[2mms[22m[39m
+   [32m✓[39m presets.applyPreset: отраслевые шаблоны [2m(7)[22m
+     [33m[2m✓[22m[39m агентство создаёт этапы и поля, но ни одной фейковой сущности[33m 318[2mms[22m[39m
+[90mstderr[2m | tests/server/verso-webhook.test.ts[2m > [22m[2mотказы (§7.7)[2m > [22m[2mбитая подпись → 401 и ноль записей
+[22m[39m[webhooks/verso] отказ по подписи: Подпись не совпадает
+
+[90mstderr[2m | tests/server/verso-webhook.test.ts[2m > [22m[2mотказы (§7.7)[2m > [22m[2mотсутствующий заголовок подписи → 401
+[22m[39m[webhooks/verso] отказ по подписи: Заголовок x-verso-sign отсутствует
+
+[90mstderr[2m | tests/server/verso-webhook.test.ts[2m > [22m[2mотказы (§7.7)[2m > [22m[2mподпись не проходит, если тело подправили после подписи
+[22m[39m[webhooks/verso] отказ по подписи: Подпись не совпадает
+
+[90mstderr[2m | tests/server/verso-webhook.test.ts[2m > [22m[2mотказы (§7.7)[2m > [22m[2mкривой JSON при валидной подписи → 400
+[22m[39m[webhooks/verso] отказ по подписи: Заголовок x-verso-sign отсутствует
+
+[90mstderr[2m | tests/server/verso-webhook.test.ts[2m > [22m[2mотказы (§7.7)[2m > [22m[2mбез VERSO_WEBHOOK_SECRET роут отказывается принимать что бы то ни было
+[22m[39m[webhooks/verso] VERSO_WEBHOOK_SECRET не задан — приём заявок отключён
+
+ [32m✓[39m tests/server/verso-webhook.test.ts [2m([22m[2m19 tests[22m[2m)[22m[33m 453[2mms[22m[39m
+ [32m✓[39m tests/server/directory.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 380[2mms[22m[39m
+ [32m✓[39m tests/server/deals.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 253[2mms[22m[39m
+ [32m✓[39m tests/server/invoices.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 296[2mms[22m[39m
+ [32m✓[39m tests/server/pipeline.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 248[2mms[22m[39m
+ [32m✓[39m tests/server/pipeline-init.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 224[2mms[22m[39m
+ [32m✓[39m tests/server/currency.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 309[2mms[22m[39m
+ [32m✓[39m tests/server/access.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 231[2mms[22m[39m
+ [32m✓[39m tests/server/validation.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 190[2mms[22m[39m
+ [32m✓[39m tests/unit/registration-gate.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 184[2mms[22m[39m
+ [32m✓[39m tests/app/dashboard-widgets.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 103[2mms[22m[39m
+ [32m✓[39m tests/unit/revenue-months.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 71[2mms[22m[39m
+ [32m✓[39m tests/unit/record-card-title-source.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[32m 70[2mms[22m[39m
+ [32m✓[39m tests/unit/doc-refs.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 124[2mms[22m[39m
+ [32m✓[39m tests/app/query-error-states.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 111[2mms[22m[39m
+ [32m✓[39m tests/unit/date-semantics.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 72[2mms[22m[39m
+ [32m✓[39m tests/unit/charset-sanity.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m tests/unit/labels.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m tests/unit/custom-fields.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 60[2mms[22m[39m
+ [32m✓[39m tests/unit/docs-counters.test.ts [2m([22m[2m23 tests[22m[2m)[22m[32m 122[2mms[22m[39m
+ [32m✓[39m tests/unit/date-filter.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 37[2mms[22m[39m
+ [32m✓[39m tests/unit/lead-ingestion-xss-source.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m tests/unit/currency.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m tests/unit/route-boundaries.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/unit/chart-token-as-text.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 38[2mms[22m[39m
+ [32m✓[39m tests/unit/status-badge.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m tests/app/detail-skeleton-boundary.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m tests/server/users.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/unit/field-naming-source.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m tests/unit/verso-payload.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m tests/unit/no-single-click-delete-source.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m tests/unit/invoice-number.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/unit/safe-external-href.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/unit/db-backup.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/unit/repo-hygiene.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/unit/verso-signature.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/unit/error-messages.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m tests/unit/csv.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/unit/nav-map-coverage.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/unit/csv-import.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/unit/verso-intake-docs.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/unit/permissions.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/unit/money.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/unit/no-unhandled-query-errors.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/unit/business-presets.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/unit/csv-parse.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m58 passed[39m[22m[90m (58)[39m
+[2m      Tests [22m [1m[32m502 passed[39m[22m[90m (502)[39m
+[2m   Start at [22m 21:38:42
+[2m   Duration [22m 128.52s[2m (import 85%, tests 11%, environment 3%, transform 1%)[22m
+
+[2m     Import [22m [33m165 modules were evaluated 269 times[39m[2m · 97.43s total, 85% of tracked time[22m
+[2m            [22m [2m~37.67s faster with [22m[33misolate: false[39m[2m — shared modules are evaluated once per worker instead of once per file[22m
+[2m            [22m [2mlearn more: https://vitest.dev/guide/improving-performance#test-isolation[22m
+

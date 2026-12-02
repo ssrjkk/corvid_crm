@@ -1,0 +1,48 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+ ❯ tests/server/seed-demo-idempotency.test.ts (3 tests | 1 failed) 2652ms
+   ❯ seed-demo: повторный запуск и честный итог (W4.4) (3)
+     ✓ первый запуск наполняет базу, а не оставляет её пустой 371ms
+     × второй запуск не добавляет ни одной строки 329ms
+     ✓ итог каждого счёта равен сумме его позиций 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/server/seed-demo-idempotency.test.ts > seed-demo: повторный запуск и честный итог (W4.4) > второй запуск не добавляет ни одной строки
+AssertionError: повторный запуск наплодил строк: expected { user: 2, account: 2, …(8) } to deeply equal { user: 2, account: 2, …(8) }
+
+- Expected
++ Received
+
+@@ -1,9 +1,9 @@
+  {
+    "Company": 1,
+    "Contact": 1,
+-   "Deal": 1,
++   "Deal": 2,
+    "Invoice": 1,
+    "InvoiceItem": 2,
+    "Lead": 2,
+    "PipelineStage": 5,
+    "Project": 1,
+
+ ❯ tests/server/seed-demo-idempotency.test.ts:100:57
+     98|     const second = runSeed()
+     99|     expect(second.status, `seed упал: ${second.out}`).toBe(0)
+    100|     expect(counts(), "повторный запуск наплодил строк").toEqual(before)
+       |                                                         ^
+    101|     // «created:» по бизнес-таблицам означало бы, что ветка «только в …
+    102|     // таблицы» не сработала; для аккаунтов допустим только «updated:».
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  21:18:33
+   Duration  4.47s (tests 98%, import 1%)
+

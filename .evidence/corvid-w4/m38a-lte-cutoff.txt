@@ -1,0 +1,84 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+ ❯ tests/server/invoice-overdue-parity.test.ts (9 tests | 3 failed) 554ms
+   ❯ просрочка: серверный cutoff = экранный день (3)
+     × счётчик сводки совпадает с предикатом подсветки строки 50ms
+     × срок сегодня — ещё не долг, завтра — тем более 3ms
+     × оплаченный и черновик не попадают в долг 4ms
+   ✓ деньги сводки считаются по таблице, а не по странице (6)
+     ✓ выставлено и получено — полные суммы в своих валютах 2ms
+     ✓ хранёный итог = invoiceTotal по позициям: список, печать и сводка — одно число 4ms
+     ✓ нулевая позиция даёт нулевой итог, а не NaN в сводке 13ms
+     ✓ без overdueBefore сводка берёт сегодняшний день и не падает 4ms
+     ✓ битый день отклоняется, а не съезжает на месяц вперёд 6ms
+     ✓ зритель видит ту же сводку, админ — тоже; гость — нет 5ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/server/invoice-overdue-parity.test.ts > просрочка: серверный cutoff = экранный день > счётчик сводки совпадает с предикатом подсветки строки
+AssertionError: expected 3 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 3
+
+ ❯ tests/server/invoice-overdue-parity.test.ts:68:29
+     66|     const byScreenRule = sent.filter((invoice) => isPastDateOnly(invoi…
+     67|     const summary = await caller.invoices.summary({ overdueBefore: iso…
+     68|     expect(summary.overdue).toBe(byScreenRule.length)
+       |                             ^
+     69|     expect(summary.overdue).toBe(2)
+     70|     const ids = byScreenRule.map((invoice) => invoice.id).sort()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  tests/server/invoice-overdue-parity.test.ts > просрочка: серверный cutoff = экранный день > срок сегодня — ещё не долг, завтра — тем более
+AssertionError: expected 3 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 3
+
+ ❯ tests/server/invoice-overdue-parity.test.ts:78:29
+     76|     // Если `lt` заменить на `lte` (или cutoff собрать от полуночи сег…
+     77|     // станет 3: «сегодняшний» счёт попадёт в долг ровно в 00:00 его ж…
+     78|     expect(summary.overdue).toBe(2)
+       |                             ^
+     79|     const today = await prisma.invoice.findUniqueOrThrow({ where: { id…
+     80|     expect(isPastDateOnly(today.dueDate, now)).toBe(false)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  tests/server/invoice-overdue-parity.test.ts > просрочка: серверный cutoff = экранный день > оплаченный и черновик не попадают в долг
+AssertionError: expected 3 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 3
+
+ ❯ tests/server/invoice-overdue-parity.test.ts:96:29
+     94|     const summary = await caller.invoices.summary({ overdueBefore: iso…
+     95|     expect(summary.overdue).toBeLessThan(anyStatusPastDue)
+     96|     expect(summary.overdue).toBe(2)
+       |                             ^
+     97|     void paidOverdue
+     98|     void draftOverdue
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 6 passed (9)
+   Start at  21:20:11
+   Duration  13.33s (import 89%, tests 7%, transform 3%)
+
