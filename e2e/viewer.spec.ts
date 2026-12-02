@@ -8,6 +8,11 @@ import { expect, request as apiRequest, test, type APIRequestContext } from "@pl
  */
 
 const MARKER = "E2E Viewer"
+// Settled-гейт на /leads держится на этой строке семени. Якорь — a11y-анкер, а не
+// демо-лид: вторую заявку сеет `seed-demo.mjs` именно как вечную, и ни одна спека её
+// не конвертирует и не удаляет, в отличие от «Ирины Соколовой» (crm гоняет её через
+// NEW→QUALIFIED→CONVERTED).
+const LEAD_ANCHOR = "Пётр Галкин"
 const SURFACES = [
   { path: "/companies", name: `${MARKER}-компания`, label: /^Удалить компанию/ },
   { path: "/contacts", name: `${MARKER} Зритель`, label: /^Удалить контакт/ },
@@ -72,10 +77,12 @@ test.describe("Роль VIEWER: только чтение", () => {
   test("заявки: список читается, переключатель статуса скрыт", async ({ page }) => {
     await page.goto("/leads")
     await expect(page.getByRole("heading", { name: "Заявки" })).toBeVisible()
-    // Переключатель статуса есть только у canWrite (ADMIN/MANAGER); seed-demo
-    // кладёт демо-лид. Сначала дожидаемся settled-состояния (карточка лида) —
-    // иначе toHaveCount(0) проходит в состоянии загрузки, до отрисовки данных.
-    await expect(page.locator('[data-slot="card"]')).toHaveCount(1)
+    // Переключатель статуса есть только у canWrite (ADMIN/MANAGER). Сначала
+    // дожидаемся settled-состояния по якорной карточке, а не по абсолютному числу
+    // карточек: иначе утверждение хранит размер семени (заявок две) и краснеет от
+    // любого добавленного демо-ряда, а не от слома гейта. Без этого ожидания
+    // toHaveCount(0) проходит в состоянии загрузки, до прихода данных.
+    await expect(page.locator('[data-slot="card"]').filter({ hasText: LEAD_ANCHOR })).toHaveCount(1)
     // Проверка по combobox, а не по aria-label: снятая подпись не должна
     // «проходить» тест — счёт ролей ловит и безымянный триггер (на /leads
     // других combobox нет).

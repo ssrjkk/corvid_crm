@@ -1,4 +1,5 @@
 import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/detail-skeleton"
 import ProjectDetail from "./project-detail"
 
 export default function ProjectDetailPage({
@@ -7,7 +8,7 @@ export default function ProjectDetailPage({
   params: Promise<{ id: string }>
 }) {
   return (
-    <Suspense fallback={<div className="text-sm text-muted-foreground">Загрузка проекта...</div>}>
+    <Suspense fallback={<DetailSkeleton caption="Загружается проект" />}>
       <ProjectDetailLoader params={params} />
     </Suspense>
   )

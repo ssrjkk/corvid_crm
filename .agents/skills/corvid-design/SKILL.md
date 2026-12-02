@@ -172,7 +172,7 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
 
 ## Тестирование (обязательно перед сдачей)
 
-Проект покрыт Vitest (429 тестов, 50 файлов: labels/formatMoney/formatDate/formatCompactMoney/cn + маппинги бейджей/приоритета + рендер StatusBadge + CSV-экспорт/инъекции/импорт (importCsvRows) + fail-closed секрет + NaN-guard + матрица прав permissionsFor + матрица прав на всех 56 процедурах appRouter (procedure-matrix: ANON→UNAUTHORIZED, VIEWER→FORBIDDEN на мутациях, 17 админ-процедур поимённо) + русские сообщения ошибок (zod-локаль, trpcToastMessage, ruAuthError) + money-арифметика (roundMoney/lineTotal/invoiceTotal) + валюты (CURRENCY_CODE/sumByCurrency + нормализация в роутерах) + генерация номера счёта (formatInvoiceNumber/isUniqueViolation/createInvoiceWithNumber) + сводка дашборда analytics.getSummary + ротация бэкапов db-backup + схемы ввода validation.ts (юнит + интеграция через makeCaller) + кастомные поля (normalizeFieldValue/fieldOptions/formatCustomValue/customEntityTypeLabels + общий resolveFieldValues для DEAL/COMPANY/CONTACT через makeCaller + шаблоны бизнеса (V36: целостность определений + серверное применение — роли, идемпотентность, порядок, ноль фейка)) + роутер заявок verso (leads.getAll со связями, leads.setStatus: FORBIDDEN для VIEWER, русская валидация статуса, leads.create: ручная заявка и отказ пустой формы, leads.convert: одна транзакция «контакт + сделка на первом этапе + связи», дубль e-mail и второй клик → CONFLICT, отклонённая заявка не конвертируется) + контракт заголовка карточки (#180/#169: разметка RecordCardTitle + сканер всех CardTitle в дашборде) + Playwright E2E (9 файлов = 7 специй + 2 setup, 62 теста: setup-логины админ+viewer, лендинг, 307-защита, неверный пароль→русский тост, security-заголовки + CSP-гидрация, OG-мета и robots.txt визитки, счета, печать, read-only матрица VIEWER, состояния ошибок запросов, мобильное меню 360px, подтверждения разрушительных действий (#166) и круг create→правка→удаление для компаний, контактов, проектов, активностей и задач (волна 1), подписи всех видимых select в живом DOM (#165), ⌘K-палитра: возврат фокуса, раскладка, live-объявления, aria-modal (#167; выбор пункта ведёт фокусом на заголовок новой страницы — #171), неделимый заголовок остаётся в своей карточке (#180/#169), на 390px содержательная ссылка не режется многоточием без title и не ниже 44px, а страница не уходит в горизонтальный скролл (#168), статус и этап различимы и адреса набраны mono (#169), заявки из verso видны на /leads, статус меняется с экрана и возвращается через tRPC (#179), конверсия заявки даёт контакт и сделку со живыми ссылками, повтор отказывает, круг самоочищается (волна 2), a11y-аудит axe-core ×9, кастомные поля: полный круг поле→сделка→удаление с самоочисткой). Запуск: `npm test`, `npm run test:watch`, `npm run e2e` (нужен запущенный `npm run start` на :3000; демо: `npm run db:seed-demo` — админ + зритель, оба Test12345!), отдельный a11y-проект: `npx playwright test --project=a11y`. E2E включает print-медиа тест (при emulateMedia(print) aside скрыт), security-заголовки тест (X-Frame-Options/nosniff/Referrer-Policy/Permissions-Policy/CSP из next.config headers()) и CSP-детектор (нарушения CSP → ошибки консоли → тест падает). Конфиг: проекты `setup`/`setup-viewer` (по одному логину, storage → gitignored `e2e/.auth*.json`) + проекты `crm`/`fields`/`destructive`/`palette`/`naming`/`viewer`/`a11y` с зависимостями, `retries: 1` как страховка; в CI webServer поднимает сервер сам (`CI=true`). Причина: дефолтный rate-limit better-auth — max 3 запроса к /sign-in* за 10 секунд (после перехода на 2 логина сьют идёт 62/62). Грабли: `testMatch` анкеровать `/…/auth\.setup\.ts$/` — без якоря `auth\.setup\.ts` совпадает и с `viewer-auth.setup.ts` (общий хвост), проекты задваивают логины и ловят 429.
+Проект покрыт Vitest (452 теста, 53 файла: labels/formatMoney/formatDate/formatCompactMoney/cn + маппинги бейджей/приоритета + рендер StatusBadge + CSV-экспорт/инъекции/импорт (importCsvRows) + fail-closed секрет + NaN-guard + матрица прав permissionsFor + матрица прав на всех 56 процедурах appRouter (procedure-matrix: ANON→UNAUTHORIZED, VIEWER→FORBIDDEN на мутациях, 17 админ-процедур поимённо) + русские сообщения ошибок (zod-локаль, trpcToastMessage, ruAuthError) + money-арифметика (roundMoney/lineTotal/invoiceTotal) + валюты (CURRENCY_CODE/sumByCurrency + нормализация в роутерах) + генерация номера счёта (formatInvoiceNumber/isUniqueViolation/createInvoiceWithNumber) + сводка дашборда analytics.getSummary + ротация бэкапов db-backup + схемы ввода validation.ts (юнит + интеграция через makeCaller) + кастомные поля (normalizeFieldValue/fieldOptions/formatCustomValue/customEntityTypeLabels + общий resolveFieldValues для DEAL/COMPANY/CONTACT через makeCaller + шаблоны бизнеса (V36: целостность определений + серверное применение — роли, идемпотентность, порядок, ноль фейка)) + роутер заявок verso (leads.getAll со связями, leads.setStatus: FORBIDDEN для VIEWER, русская валидация статуса, leads.create: ручная заявка и отказ пустой формы, leads.convert: одна транзакция «контакт + сделка на первом этапе + связи», дубль e-mail и второй клик → CONFLICT, отклонённая заявка не конвертируется) + контракт заголовка карточки (#180/#169: разметка RecordCardTitle + сканер всех CardTitle в дашборде) + Playwright E2E (9 файлов = 7 специй + 2 setup, 71 тест: setup-логины админ+viewer, лендинг, 307-защита, неверный пароль→русский тост, security-заголовки + CSP-гидрация, OG-мета и robots.txt визитки, счета, печать, read-only матрица VIEWER, состояния ошибок запросов, мобильное меню 360px, подтверждения разрушительных действий (#166) и круг create→правка→удаление для компаний, контактов, проектов, активностей и задач (волна 1), подписи всех видимых select в живом DOM (#165), ⌘K-палитра: возврат фокуса, раскладка, live-объявления, aria-modal (#167; выбор пункта ведёт фокусом на заголовок новой страницы — #171), неделимый заголовок остаётся в своей карточке (#180/#169), на 390px содержательная ссылка не режется многоточием без title и не ниже 44px, а страница не уходит в горизонтальный скролл (#168), статус и этап различимы и адреса набраны mono (#169), заявки из verso видны на /leads, статус меняется с экрана и возвращается через tRPC (#179), конверсия заявки даёт контакт и сделку со живыми ссылками, повтор отказывает, круг самоочищается (волна 2), карточка записи равна значениям из базы по клику из списка и ждёт данные скелетом, календарь листается (волна 3), a11y-аудит axe-core ×15 (9 списков и гостевых + календарь и пять карточек записей), кастомные поля: полный круг поле→сделка→удаление с самоочисткой). Запуск: `npm test`, `npm run test:watch`, `npm run e2e` (нужен запущенный `npm run start` на :3000; демо: `npm run db:seed-demo` — админ + зритель, оба Test12345!), отдельный a11y-проект: `npx playwright test --project=a11y`. E2E включает print-медиа тест (при emulateMedia(print) aside скрыт), security-заголовки тест (X-Frame-Options/nosniff/Referrer-Policy/Permissions-Policy/CSP из next.config headers()) и CSP-детектор (нарушения CSP → ошибки консоли → тест падает). Конфиг: проекты `setup`/`setup-viewer` (по одному логину, storage → gitignored `e2e/.auth*.json`) + проекты `crm`/`fields`/`destructive`/`palette`/`naming`/`viewer`/`a11y` с зависимостями, `retries: 1` как страховка; в CI webServer поднимает сервер сам (`CI=true`). Причина: дефолтный rate-limit better-auth — max 3 запроса к /sign-in* за 10 секунд (после перехода на 2 логина сьют идёт 71/71). Грабли: `testMatch` анкеровать `/…/auth\.setup\.ts$/` — без якоря `auth\.setup\.ts` совпадает и с `viewer-auth.setup.ts` (общий хвост), проекты задваивают логины и ловят 429.
 
 - `tests/unit/` — чистая логика: `formatMoney`, `formatDate`, `cn` (tailwind-merge),
   `error-messages.test.ts` (русские тосты: zod-локаль + trpcToastMessage + ruAuthError).
@@ -200,13 +200,19 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
   ADMIN + viewer@corvid.dev VIEWER, оба Test12345!) ПРЯМО В БД через `better-auth/crypto`
   (формат salt:hash сверен логином 200), идемпотентно, без запущенного сервера —
   работает и в CI (sign-up API не умеет пересаживать пароль существующему аккаунту).
-  Глобальные границы: `app/error.tsx` (краш сегмента → брендированная карточка с reset),
-  `app/global-error.tsx` (краш root-layout, свой <html>), `app/not-found.tsx` (404).
+  Глобальные границы: `app/error.tsx` (краш сегмента → брендированная карточка с retry),
+  `app/global-error.tsx` (краш root-layout, свой <html>), `app/not-found.tsx` (404),
+  `app/(dashboard)/error.tsx` (одна граница на всю авторизованную зону: раздел берётся из
+  карты `src/lib/nav.ts` по `usePathname()`, а не угадывается; волна 3). Детальные `[id]`
+  ждут данные скелетом `DetailSkeleton` — три границы (loading.tsx, Suspense в page.tsx,
+  isPending-ветка карточки) с одной подписью, текст «Загрузка…» вместо скелета запрещён
+  гейтом `tests/unit/route-boundaries.test.ts`.
   SQLite-надёжность: `prisma.ts` выставляет `journal_mode=WAL` (персистентно, один раз)
   + `timeout: 5000` (busy_timeout) в адаптере. a11y: e2e-проект `a11y` (axe-core 4,
   WCAG 2 A/AA, гейт serious+critical = 0: лендинг, вход, 404, дашборд, счета, доска
-  задач, воронка, заявки, настройки) — 62 e2e всего: 1 auth.setup + 1 setup-viewer + 25 crm +
-  1 fields + 9 destructive + 3 naming + 7 palette + 6 viewer + 9 a11y.
+  задач, воронка, заявки, настройки, календарь и пять карточек записей — deal/contact/
+  company/project/invoice, id берутся из списка) — 71 e2e всего: 1 auth.setup + 1 setup-viewer + 28 crm +
+  1 fields + 9 destructive + 3 naming + 7 palette + 6 viewer + 15 a11y.
 - Нюансы: vitest exclude e2e/** (иначе подберёт Playwright-спеки); Next 16 не типчекает tests/ (исключены из tsconfig — их проверяет Vitest);
   аудит зависимостей (`npm audit`, Dependabot) закрыт по факту, а не игнорированием:
   транзитивный minimatch принудительно ^11.0.1 через `overrides` для eslint,
@@ -232,9 +238,9 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
 - CSP (V23, формулировка исправлена #178): nonce-вариант НЕсовместим со статикой/PPR (доки
   Next — все страницы стали бы динамическими), принят documented fallback: CSP в next.config
   (строка `CSP_HEADER`, e2e сверяет живой заголовок с ней равенством) + `'unsafe-inline'` в
-  `script-src` — inline-скрипты гидрации Next остаются inline (замер 01.12.2026 по HTML:
+  `script-src` — inline-скрипты гидрации Next остаются inline (замер 02.12.2026 по HTML:
   16 на /dashboard, 19 на /), React экранирует вывод, `dangerouslySetInnerHTML` в src нет.
-  Experimental `sri` ставит `integrity=sha256` НЕ на все чанки: 6 из 21 тега `<script src>`
+  Experimental `sri` ставит `integrity=sha256` НЕ на все чанки: 6 из 22 тега `<script src>`
   на /dashboard, 6 из 15 на /, 0 из 1 у стилей — чанки идут с того же origin, что уже
   разрешён `script-src 'self'`, так что SRI усиливает цепочку поставки, а не ограничивает
   выполнение. `style-src 'self' 'unsafe-inline'`
@@ -287,7 +293,7 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
   скриншоты приложения в `public/screenshots` (воронка/счёт/дашборд,
   сняты с демо-данных, dsf=2 2880px, next/image `unoptimized` + реальные
   width/height против CLS; пересъёмка: `node scripts/screenshots.mjs`
-  при поднятой `npm run start`); далее strip цифр (429 Vitest · 62
+  при поднятой `npm run start`); далее strip цифр (452 Vitest · 71
   Playwright · 0 serious a11y · 0 уязвимостей — синхронизировать
   с README) и 2 чередующихся строки «скриншот + фактический текст»,
   блок «Инженерия» списком без карточек/иконок, финальный CTA, плотный
@@ -398,7 +404,7 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
   счета.») + НАСТОЯЩИЙ скриншот из `docs/screenshots/` (копия
   `public/screenshots/`, пересъёмка `node scripts/screenshots.mjs` при
   поднятом `npm run start`, потом снова Copy-Item в docs); (4) цифры
-  «429 Vitest / 62 Playwright / 0 serious a11y / 0 уязвимостей» синхронизировать с README и `src/app/page.tsx` stats;
+  «452 Vitest / 71 Playwright / 0 serious a11y / 0 уязвимостей» синхронизировать с README и `src/app/page.tsx` stats;
   (5) команды запуска в блоке «Запуск» — только существующие скрипты
   package.json (db:seed-demo отдельной командой, «учебная сделка после
   первого запуска» — ложь, запрещена); og:image на несуществующий файл
@@ -417,8 +423,8 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
   (легаси-UA трюк, OFL рядом); Manrope TTF оставлен для истории, OG больше
   его не использует. icon.svg и corvid-logo.svg — плоский силуэт ворона
   (бумага #F6F4EE, чернила #23252B, единственный цветовой штрих — клюв
-  #B45309); градиентные маскоты с румянцами запрещены. Число e2e = 62
-  (разбор по девяти проектам — выше, в абзаце «62 e2e всего»): регресс кастомных полей
+  #B45309); градиентные маскоты с румянцами запрещены. Число e2e = 71
+  (разбор по девяти проектам — выше, в абзаце «71 e2e всего»): регресс кастомных полей
   `e2e/custom-fields.spec.ts` — самоочистка try/finally, dev.db без сирот,
   проект `fields` в playwright.config (anchored testMatch, одна сессия setup).
 - E2E-данные (V28, вторая пробоина): e2e в CI гоняется против ПУСТОЙ ci.db —
@@ -426,11 +432,17 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
   «печать счёта» падала кликом по несуществующему INV-0001, CSP-тест — отсутствием
   recharts-svg (воронка без этапов = «Нет данных»). Фикс: `db:seed-demo` сеет
   не только аккаунты, но и демо-ДАННЫЕ (5 этапов initDefault-цветами, сделка,
-  INV-0001 с 2 позициями, заявка для /leads), идемпотентно — только в пустые таблицы.
+  INV-0001 с 2 позициями, две заявки для /leads), идемпотентно — только в пустые
+  таблицы. Кроме a11y-анкера «Пётр Галкин»: он вставляется по имени, потому что
+  держит детерминизм скана — кнопка «В сделку» рендерится только у NEW/QUALIFIED,
+  и без вечной строки аудит мерил бы /leads наугад (дефект WCAG 2.5.3 жил ровно
+  там; поэтому скан `/leads` в `e2e/a11y.spec.ts` ищет конвертируемую карточку по
+  имени). Доступное имя такой кнопки собирается из
+  содержимого + `sr-only`-контекста, а не из `aria-label`.
   Проверка
   пайплайна локально = симуляция CI: DATABASE_URL=file:./ci.db → migrate deploy
   → db:seed-demo ×2 (второй прогон = обновления, дублей нет) → сервер с этим env
-  → e2e 62/62.
+  → e2e 71/71.
 - Русские тосты (V25 «последняя миля»): ВСЁ, что пользователь читает в ошибках,
   на русском —
   (1) `src/server/zod-ru.ts` включает локаль zod v4 (`z.config(ru())` из

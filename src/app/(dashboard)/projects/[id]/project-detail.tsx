@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
+import { DetailSkeleton } from "@/components/detail-skeleton"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
@@ -103,7 +104,7 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
   })
 
   if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка проекта...</div>
+    return <DetailSkeleton caption="Загружается проект" />
   }
 
   // Сбой запроса иначе попадает в ветку «не найден» и убеждает, что проекта нет.

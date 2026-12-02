@@ -5,13 +5,15 @@ import { useEffect } from "react"
 /**
  * Последний рубеж: краш самого root-layout (когда error.tsx бессилен).
  * Полностью заменяет <html>, поэтому разметка минимальна и самодостаточна.
+ * `retry`, а не `reset`: Next 16 оставляет `reset` для перерисовки без
+ * перезапроса, а кнопка обещает именно повтор.
  */
 export default function GlobalError({
   error,
-  reset,
+  retry,
 }: {
-  error: Error & { digest?: string }
-  reset: () => void
+  error: unknown
+  retry: () => void
 }) {
   useEffect(() => {
     console.error(error)
@@ -39,7 +41,7 @@ export default function GlobalError({
             Критическая ошибка приложения.
           </p>
           <button
-            onClick={reset}
+            onClick={retry}
             style={{
               padding: "8px 16px",
               borderRadius: 8,

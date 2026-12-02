@@ -1,4 +1,5 @@
 import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/detail-skeleton"
 import ContactDetail from "./contact-detail"
 
 export default function ContactDetailPage({
@@ -7,7 +8,7 @@ export default function ContactDetailPage({
   params: Promise<{ id: string }>
 }) {
   return (
-    <Suspense fallback={<div className="text-sm text-muted-foreground">Загрузка контакта...</div>}>
+    <Suspense fallback={<DetailSkeleton caption="Загружается контакт" />}>
       <ContactDetailLoader params={params} />
     </Suspense>
   )

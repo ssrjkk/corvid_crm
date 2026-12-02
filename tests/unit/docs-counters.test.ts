@@ -116,8 +116,12 @@ describe("числа качества в README взяты из кода и де
     // 10 crm + 1 fields + 4 viewer + 6 a11y» и пять проектов, в то время как в
     // playwright.config их девять, а в прогоне 47 тестов.
     const doc = read(SKILL_DOC);
-    const vitest = doc.match(/Vitest \(\d+ тест[а-яё]*, (\d+) файлов/);
-    const pw = doc.match(/Playwright E2E \((\d+) файлов = (\d+) специй \+ (\d+) setup/);
+    // Срез существительного — «тест[а-яё]*» и «файл[а-яё]*», а не фиксированное
+    // «файлов»: падеж меняется с последней цифрой (53 файла, но 50 файлов), и жёсткая
+    // форма роняла бы детектор молча — ровно тот класс, из-за которого SKILL жил с
+    // «23 e2e» при девяти проектах в конфиге.
+    const vitest = doc.match(/Vitest \(\d+ тест[а-яё]*, (\d+) файл[а-яё]*/);
+    const pw = doc.match(/Playwright E2E \((\d+) файл[а-яё]* = (\d+) специй \+ (\d+) setup/);
     expect(vitest, "нет фразы «Vitest (N тестов, M файлов» в SKILL.md").toBeTruthy();
     expect(pw, "нет фразы «Playwright E2E (N файлов = M специй + K setup» в SKILL.md").toBeTruthy();
     expect(Number(vitest![1]), `SKILL: ${vitest![1]} vitest-файлов, на диске: ${vitestFiles}`).toBe(
@@ -914,8 +918,19 @@ describe("числа в PROMPT.md равны дереву", () => {
 
   it("число a11y-страниц равно целям в e2e/a11y.spec.ts", () => {
     const spec = read(path.join("e2e", "a11y.spec.ts"));
-    const targets = [...new Set([...spec.matchAll(/page\.goto\("([^"]+)"\)/g)].map((m) => m[1]))];
+    // Волна 3: карточки записей открываются как page.goto("/deals/" + id) — id живёт в
+    // базе, литерала целиком нет. Прежняя регулярка требовала закрывающую скобку сразу
+    // после кавычки и такие цели не видела: «15 страниц» в PROMPT.md выглядело бы
+    // враньём, а гейт — зелёным. Берём первую строковуюLiteral-аргумент, чем бы он ни
+    // заканчивался; вызов с переменной (page.goto(listPath)) не считается — цели нет.
+    const targets = [...new Set([...spec.matchAll(/page\.goto\(\s*"([^"]+)"/g)].map((m) => m[1]))];
     expect(targets.length, "в e2e/a11y.spec.ts не найдено ни одного page.goto — правь гейт").toBeGreaterThan(0);
+    // Позитивный контроль детектора: склеенные литералы обязаны попадать в список,
+    // иначе «число страниц» снова начнёт считаться по половине спеки.
+    expect(
+      targets.filter((t) => t.endsWith("/")).length,
+      `детектор потерял деталь-цели, найдено только: ${targets.join(" ")}`,
+    ).toBeGreaterThanOrEqual(5);
     const claim = PROMPT_DOC.match(a11yPagesRe);
     expect(claim, "в PROMPT.md нет «a11y покрывает N страниц» — правь гейт").toBeTruthy();
     expect(

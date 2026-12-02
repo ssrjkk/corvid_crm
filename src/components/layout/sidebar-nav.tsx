@@ -2,59 +2,8 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { navGroups } from "@/lib/nav"
 import { cn } from "@/lib/utils"
-import {
-  LayoutDashboard,
-  Handshake,
-  Users,
-  Building2,
-  CheckSquare,
-  FolderKanban,
-  Activity,
-  KanbanSquare,
-  ListTodo,
-  CalendarDays,
-  ReceiptText,
-  Inbox,
-  Settings,
-} from "lucide-react"
-
-const navGroups = [
-  {
-    label: "Обзор",
-    items: [{ href: "/dashboard", label: "Дашборд", icon: LayoutDashboard }],
-  },
-  {
-    label: "Продажи",
-    items: [
-      { href: "/pipeline", label: "Воронка", icon: KanbanSquare },
-      { href: "/deals", label: "Сделки", icon: Handshake },
-      { href: "/leads", label: "Заявки", icon: Inbox },
-      { href: "/invoices", label: "Счета", icon: ReceiptText },
-    ],
-  },
-  {
-    label: "Клиенты",
-    items: [
-      { href: "/contacts", label: "Контакты", icon: Users },
-      { href: "/companies", label: "Компании", icon: Building2 },
-      { href: "/activities", label: "Активности", icon: Activity },
-    ],
-  },
-  {
-    label: "Работа",
-    items: [
-      { href: "/tasks", label: "Задачи", icon: CheckSquare },
-      { href: "/tasks/board", label: "Доска задач", icon: ListTodo },
-      { href: "/calendar", label: "Календарь", icon: CalendarDays },
-      { href: "/projects", label: "Проекты", icon: FolderKanban },
-    ],
-  },
-  {
-    label: "Система",
-    items: [{ href: "/settings", label: "Настройки", icon: Settings }],
-  },
-]
 
 function NavGroups({
   pathname,

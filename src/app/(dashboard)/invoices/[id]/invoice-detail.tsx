@@ -5,6 +5,7 @@ import { ArrowLeft, Printer } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
+import { DetailSkeleton } from "@/components/detail-skeleton"
 import { formatDate, formatDateOnly, formatMoney, invoiceStatusLabels } from "@/lib/labels"
 import { invoiceTotal, lineTotal } from "@/lib/money"
 import { StatusBadge } from "@/components/status-badge"
@@ -26,7 +27,7 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   })
 
   if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка счёта…</div>
+    return <DetailSkeleton caption="Загружается счёт" />
   }
   // Сбой запроса иначе попадает в ветку «не найден» и убеждает, что счёта нет.
   if (isError) {
@@ -167,11 +168,11 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             <table className="w-full min-w-[520px] text-sm">
               <thead>
                 <tr className="border-b text-left text-muted-foreground">
-                  <th className="py-2 pr-4 font-medium">#</th>
-                  <th className="py-2 pr-4 font-medium">Наименование</th>
-                  <th className="py-2 pr-4 text-right font-medium">Кол-во</th>
-                  <th className="py-2 pr-4 text-right font-medium">Цена</th>
-                  <th className="py-2 text-right font-medium">Сумма</th>
+                  <th scope="col" className="py-2 pr-4 font-medium">#</th>
+                  <th scope="col" className="py-2 pr-4 font-medium">Наименование</th>
+                  <th scope="col" className="py-2 pr-4 text-right font-medium">Кол-во</th>
+                  <th scope="col" className="py-2 pr-4 text-right font-medium">Цена</th>
+                  <th scope="col" className="py-2 text-right font-medium">Сумма</th>
                 </tr>
               </thead>
               <tbody>

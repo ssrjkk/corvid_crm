@@ -1,7 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test"
 import { readFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
-import { dealStatusLabels, formatMonthLabel } from "../src/lib/labels"
+import { format } from "date-fns"
+import { ru } from "date-fns/locale"
+import { dealStatusLabels, formatMoney, formatMonthLabel } from "../src/lib/labels"
 import { CSP_HEADER, SRI_ALGORITHM } from "../next.config"
 
 /**
@@ -603,7 +605,10 @@ test.describe("Заявки из verso на /leads (регресс #179)", () =>
     await expect(card.getByText(/\d{2} \S+ \d{4} \d{2}:\d{2}/)).toBeVisible()
 
     // Переключатель статуса — живой select: выбор обязан доезжать до сервера.
-    const trigger = page.getByLabel(/^Статус заявки:/).first()
+    // Внутри карточки, а не `.first()` по странице: список отсортирован по
+    // createdAt desc, поэтому первым лежит не демо-лид, а самая свежая заявка
+    // (a11y-анкер из seed-demo новее его) — проверялась бы чужая строка.
+    const trigger = card.getByLabel(/^Статус заявки:/)
     await expect(trigger).toBeVisible()
     await trigger.click()
     await page.getByRole("option", { name: "Квалифицирована" }).click()
@@ -681,7 +686,7 @@ test.describe("Конверсия заявки в контакт и сделку
     await expect(card.getByRole("link", { name: /^Контакт:/ })).toHaveCount(0)
 
     await card
-      .getByRole("button", { name: `Конвертировать заявку ${DEMO_LEAD} в контакт и сделку` })
+      .getByRole("button", { name: `В сделку — заявку «${DEMO_LEAD}» в контакт и сделку` })
       .click()
     await expect(page.getByText("Заявка конвертирована: Ирина и сделка созданы")).toBeVisible()
 
@@ -693,8 +698,8 @@ test.describe("Конверсия заявки в контакт и сделку
     await expect(dealLink).toHaveAttribute("href", /^\/deals\/[^/]+$/)
     await expect(contactLink).toHaveAttribute("href", /^\/contacts\/[^/]+$/)
     // Кнопка не остаётся мёртвой: для CONVERTED её нет, статус виден в селекте.
-    await expect(card.getByRole("button", { name: /^Конвертировать заявку/ })).toHaveCount(0)
-    await expect(page.getByLabel(/^Статус заявки:/).first()).toContainText("Конвертирована")
+    await expect(card.getByRole("button", { name: /^В сделку — заявку/ })).toHaveCount(0)
+    await expect(card.getByLabel(/^Статус заявки:/)).toContainText("Конвертирована")
 
     // Ссылки ведут на существующие записи, а созданные видны в чужих списках —
     // ровно то, ради чего инвалидируются contacts/deals, а не только заявки.
@@ -1240,5 +1245,264 @@ test.describe("Мобильные тап-таргеты и необрезанн�
     )
 
     await sweepP168(request)
+  })
+})
+
+/**
+ * Волна 3 (#184): до этой спеки «маршрут покрыт e2e» означало «открылся без
+ * ошибки». Детальные [id] не проверялись целиком, а ровно в них живёт содержимое
+ * записи. Переход — кликом из списка: id приходит из приложения, а не выдуман
+ * тестом, и проверка называет конкретное значение из базы.
+ *
+ * Круг самоочищающийся и в порядке зависимостей: счёт и проект ссылаются на
+ * сделку, поэтому сначала invoice/project, потом сделка, контакт, компания.
+ */
+const W3 = "E2EW3"
+
+async function createW3<T = Record<string, unknown>>(
+  request: APIRequestContext,
+  proc: string,
+  json: unknown,
+): Promise<T> {
+  const res = await request.post(`/api/trpc/${proc}`, { data: { json } })
+  expect(res.ok(), `${proc}: ${await res.text()}`).toBe(true)
+  return unwrap(await res.json()) as T
+}
+
+async function sweepWave3(request: APIRequestContext) {
+  const invoices = (unwrap(await (await request.get("/api/trpc/invoices.getAll")).json()) ??
+    []) as { id: string; items?: { name: string }[] }[]
+  for (const inv of invoices.filter((i) => i.items?.some((it) => it.name.startsWith(W3)))) {
+    await request.post("/api/trpc/invoices.delete", { data: { json: { id: inv.id } } })
+  }
+  for (const [proc, field] of [
+    ["projects", "name"],
+    ["tasks", "title"],
+    ["deals", "title"],
+    ["contacts", "firstName"],
+    ["companies", "name"],
+  ] as const) {
+    const rows = (unwrap(await (await request.get(`/api/trpc/${proc}.getAll`)).json()) ??
+      []) as Record<string, string | null>[]
+    for (const row of rows.filter((r) => String(r[field] ?? "").startsWith(W3))) {
+      await request.post(`/api/trpc/${proc}.delete`, { data: { json: { id: row.id } } })
+    }
+  }
+}
+
+/** Локальная дата YYYY-MM-DD: dueDate хранится как date-only, UTC сдвинул бы день. */
+function isoLocalToday(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/**
+ * Держит tRPC-запрос на лету, пока тест его не отпустит: состояние «данные ещё
+ * не пришли» на локальном сервере иначе не поймать — ответ успевает раньше, чем
+ * Playwright успевает посмотреть. continue() может бросить, если страница успела
+ * отменить запрос, — это нормальный конец теста, а не падение.
+ */
+async function holdTrpcProc(page: Page, proc: string): Promise<() => void> {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/api/trpc/**", async (route) => {
+    const path = new URL(route.request().url()).pathname
+    const names = (path.split("/api/trpc/")[1] ?? "").split(",")
+    if (!names.includes(proc)) {
+      await route.fallback()
+      return
+    }
+    await gate
+    await route.continue().catch(() => {})
+  })
+  return () => release()
+}
+
+/** Заголовок месяца календаря: та же маска, что у CardTitle (LLLL, именительный). */
+function calendarMonthLabel(offset: number): string {
+  const d = new Date()
+  d.setDate(1)
+  d.setMonth(d.getMonth() + offset)
+  return format(d, "LLLL yyyy", { locale: ru })
+}
+
+/**
+ * Текст только видимого поддерева.
+ *
+ * После мягкой навигации Next 16 держит уходящую страницу в DOM: предок карточки
+ * списка помечен `inert` и `display:none` (замер в браузере, волна 3), поэтому
+ * `getByRole` её не видит, а `getByText` — видит: текстовый селектор не сверяется
+ * с деревом доступности. Без этого «Закупщик» матчится и в подзаголовке карточки,
+ * и в скрытой ещё карточке списка — strict mode violation вместо проверки.
+ */
+function shown(page: Page, text: string | RegExp) {
+  return page.getByText(text).filter({ visible: true })
+}
+
+test.describe("Детальные маршруты показывают данные записи (волна 3)", () => {
+  test.afterEach(async ({ request }) => {
+    await sweepWave3(request)
+  })
+
+  test("цепочка компания→контакт→сделка→проект→счёт: карточка = значения из базы", async ({
+    page,
+    request,
+  }) => {
+    await sweepWave3(request)
+    const company = await createW3<{ id: string }>(request, "companies.create", {
+      name: `${W3} Ромашка`,
+      email: "romashka@w3.corvid.test",
+      address: "Казань, ул. Тукая, 12",
+    })
+    const contact = await createW3<{ id: string }>(request, "contacts.create", {
+      firstName: `${W3}Анна`,
+      lastName: "Тестова",
+      companyId: company.id,
+      position: "Закупщик",
+    })
+    const deal = await createW3<{ id: string }>(request, "deals.create", {
+      title: `${W3} Поставка`,
+      value: 250000,
+      companyId: company.id,
+      contactId: contact.id,
+    })
+    const project = await createW3<{ id: string }>(request, "projects.create", {
+      name: `${W3} Внедрение`,
+      dealId: deal.id,
+      description: `${W3} описание этапа`,
+    })
+    const invoice = await createW3<{ id: string; number: string }>(request, "invoices.create", {
+      companyId: company.id,
+      dealId: deal.id,
+      items: [{ name: `${W3} Работы`, qty: 2, price: 123450 }],
+    })
+
+    await page.goto("/companies")
+    await page.locator('a[href^="/companies/"]').filter({ hasText: W3 }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/companies/${company.id}$`))
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${W3} Ромашка`)
+    await expect(page.getByRole("link", { name: "romashka@w3.corvid.test" })).toBeVisible()
+    await expect(shown(page, "Казань, ул. Тукая, 12")).toBeVisible()
+    await expect(shown(page, "Сделки компании (1)")).toBeVisible()
+    await expect(shown(page, "У компании пока нет сделок")).toHaveCount(0)
+
+    await page.goto("/contacts")
+    await page.locator('a[href^="/contacts/"]').filter({ hasText: W3 }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/contacts/${contact.id}$`))
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${W3}Анна Тестова`)
+    await expect(shown(page, "Закупщик")).toBeVisible()
+    await expect(shown(page, "У контакта пока нет сделок")).toHaveCount(0)
+    await expect(page.locator(`a[href="/deals/${deal.id}"]`).filter({ visible: true })).toBeVisible()
+
+    await page.goto("/deals")
+    await page.locator('a[href^="/deals/"]').filter({ hasText: `${W3} Поставка` }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/deals/${deal.id}$`))
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${W3} Поставка`)
+    await expect(shown(page, formatMoney(250000, "RUB"))).toBeVisible()
+
+    await page.goto("/projects")
+    await page.locator('a[href^="/projects/"]').filter({ hasText: W3 }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}$`))
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${W3} Внедрение`)
+    await expect(shown(page, `${W3} описание этапа`)).toBeVisible()
+
+    await page.goto("/invoices")
+    await page.locator('a[href^="/invoices/"]').filter({ hasText: invoice.number }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.id}$`))
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Счёт ${invoice.number}`)
+    await expect(shown(page, `${W3} Работы`)).toBeVisible()
+    // Сумма единственной позиции (2 × 123 450) равна итогу, так что «такая сумма
+    // где-то есть» ничего не доказывает — проверяем ячейку подвала таблицы.
+    await expect(page.locator("table tfoot td").last()).toHaveText(formatMoney(246900, "RUB"))
+    const scopes = await page
+      .locator("table thead th")
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("scope")))
+    expect(scopes.length, "таблица счёта потеряла заголовки колонок").toBe(5)
+    expect(scopes, `scope у колонок: ${JSON.stringify(scopes)}`).toEqual([
+      "col",
+      "col",
+      "col",
+      "col",
+      "col",
+    ])
+  })
+
+  test("пока сделка не приехала — скелет карточки, а не строка «Загрузка...»", async ({
+    page,
+    request,
+  }) => {
+    await sweepWave3(request)
+    const deal = await createW3<{ id: string }>(request, "deals.create", {
+      title: `${W3} Ожидание`,
+      value: 1000,
+    })
+
+    const release = await holdTrpcProc(page, "deals.getById")
+    await page.goto("/deals")
+    await page.locator('a[href^="/deals/"]').filter({ hasText: `${W3} Ожидание` }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/deals/${deal.id}$`))
+
+    await expect(page.getByText("Загружается сделка")).toBeVisible()
+    await expect(page.getByText("Загрузка сделки")).toHaveCount(0)
+    const placeholders = page.locator('[data-slot="skeleton"]')
+    expect(await placeholders.count()).toBeGreaterThanOrEqual(15)
+    const hidden = await placeholders.evaluateAll((nodes) =>
+      nodes.every((el) => el.getAttribute("aria-hidden") === "true"),
+    )
+    expect(hidden, "скелет озвучивается экранным читателем").toBe(true)
+    expect(
+      await page.getByRole("heading", { level: 1 }).count(),
+      "скелет рисует заголовок заранее",
+    ).toBe(0)
+
+    release()
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${W3} Ожидание`)
+    await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0)
+  })
+
+  test("календарь: событие ведёт на сделку, стрелки и «Сегодня» листают месяцы", async ({
+    page,
+    request,
+  }) => {
+    await sweepWave3(request)
+    const deal = await createW3<{ id: string }>(request, "deals.create", {
+      title: `${W3} Календарь`,
+      value: 5000,
+    })
+    const taskTitle = `${W3} Встреча`
+    await createW3(request, "tasks.create", {
+      title: taskTitle,
+      dueDate: isoLocalToday(),
+      dealId: deal.id,
+    })
+
+    const monthTitle = page.locator('[data-slot="card-title"]').first()
+    await page.goto("/calendar")
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Календарь")
+    await expect(monthTitle).toHaveText(calendarMonthLabel(0))
+    const event = page.getByRole("link", { name: taskTitle })
+    await expect(event).toBeVisible()
+    await expect(event).toHaveAttribute("href", `/deals/${deal.id}`)
+    await expect(page.getByText(/событий в месяце: \d+/)).toBeVisible()
+
+    await page.getByRole("button", { name: "Следующий месяц" }).click()
+    await expect(monthTitle).toHaveText(calendarMonthLabel(1))
+    await expect(event, "событие текущего месяца переехало в следующий").toHaveCount(0)
+
+    await page.getByRole("button", { name: "Предыдущий месяц" }).click()
+    await expect(monthTitle).toHaveText(calendarMonthLabel(0))
+    await expect(event).toBeVisible()
+
+    await page.getByRole("button", { name: "Следующий месяц" }).click()
+    await page.getByRole("button", { name: "Следующий месяц" }).click()
+    await expect(monthTitle).toHaveText(calendarMonthLabel(2))
+    await page.getByRole("button", { name: "Сегодня" }).click()
+    await expect(monthTitle).toHaveText(calendarMonthLabel(0))
+    await expect(event).toBeVisible()
+
+    await expectNoPageOverflow(page)
   })
 })
