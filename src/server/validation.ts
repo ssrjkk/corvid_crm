@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { lineTotal } from "@/lib/money"
-import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT, LIST_PAGE_MAX } from "@/lib/list-limits"
+import { LIST_PAGE_DEFAULT, LIST_PAGE_MAX } from "@/lib/list-limits"
 
 /**
  * V31 «ВВОД»: переиспользуемые схемы валидации входа tRPC.

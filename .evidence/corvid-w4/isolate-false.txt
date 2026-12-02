@@ -1,0 +1,169 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+ ✓ tests/server/seed-demo-idempotency.test.ts (3 tests) 4006ms
+   ✓ seed-demo: повторный запуск и честный итог (W4.4) (3)
+     ✓ первый запуск наполняет базу, а не оставляет её пустой 471ms
+     ✓ второй запуск не добавляет ни одной строки 482ms
+ ✓ tests/unit/auth-secret.test.ts (2 tests) 1257ms
+   ✓ auth secret (fail-closed) (2)
+     ✓ в production без секрета падает сразу, а не раздаёт forgeable-сессии 1230ms
+ ✓ tests/server/paged-lists.test.ts (14 tests) 744ms
+ ✓ tests/server/presets.test.ts (7 tests) 173ms
+ ✓ tests/server/custom-fields.test.ts (20 tests) 367ms
+ ✓ tests/server/analytics.test.ts (18 tests) 315ms
+ ✓ tests/server/list-filters.test.ts (20 tests) 237ms
+ ✓ tests/server/directory.test.ts (11 tests) 99ms
+ ✓ tests/server/invoices.test.ts (10 tests) 112ms
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > битая подпись → 401 и ноль записей
+[webhooks/verso] отказ по подписи: Подпись не совпадает
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > отсутствующий заголовок подписи → 401
+[webhooks/verso] отказ по подписи: Заголовок x-verso-sign отсутствует
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > подпись не проходит, если тело подправили после подписи
+[webhooks/verso] отказ по подписи: Подпись не совпадает
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > кривой JSON при валидной подписи → 400
+[webhooks/verso] отказ по подписи: Заголовок x-verso-sign отсутствует
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > без VERSO_WEBHOOK_SECRET роут отказывается принимать что бы то ни было
+[webhooks/verso] VERSO_WEBHOOK_SECRET не задан — приём заявок отключён
+
+ ✓ tests/server/verso-webhook.test.ts (19 tests) 165ms
+ ✓ tests/server/invoice-overdue-parity.test.ts (9 tests) 50ms
+ ✓ tests/server/relations.test.ts (9 tests) 57ms
+ ✓ tests/server/leads.test.ts (18 tests) 86ms
+stdout | tests/server/procedure-matrix.test.ts > Матрица прав на всех процедурах appRouter > роутер перечислен целиком и непустой
+[procedure-matrix] процедур=62 queries=26 mutations=36
+
+ ✓ tests/server/procedure-matrix.test.ts (5 tests) 44ms
+ ✓ tests/server/validation.test.ts (25 tests) 14ms
+ ✓ tests/server/deals.test.ts (5 tests) 20ms
+ ✓ tests/server/pipeline-init.test.ts (3 tests) 13ms
+ ✓ tests/server/currency.test.ts (4 tests) 19ms
+ ✓ tests/server/tasks.test.ts (8 tests) 48ms
+ ✓ tests/server/access.test.ts (4 tests) 14ms
+ ✓ tests/server/pipeline.test.ts (6 tests) 33ms
+ ✓ tests/unit/registration-gate.test.ts (4 tests) 9ms
+ ✓ tests/unit/doc-refs.test.ts (3 tests) 98ms
+ ✓ tests/unit/record-card-title-source.test.tsx (10 tests) 63ms
+ ✓ tests/unit/docs-counters.test.ts (23 tests) 36ms
+ ❯ tests/unit/custom-fields.test.ts (13 tests | 1 failed) 20ms
+   ✓ normalizeFieldValue (7)
+     ✓ пустое значение → пустая строка (поле не заполнено) 0ms
+     ✓ TEXT обрезает пробелы 0ms
+     ✓ NUMBER: запятая — валидный разделитель, хранится канонично 0ms
+     ✓ NUMBER: мусор и бесконечность отклоняются по-русски 0ms
+     ✓ DATE: валидная строка проходит, мусор отклоняется 0ms
+     ✓ SELECT: только точный вариант из списка 0ms
+     ✓ SELECT без вариантов не пропускает ничего 0ms
+   ✓ fieldOptions (безопасное чтение Json) (1)
+     ✓ массив строк остаётся, мусор отфильтровывается 0ms
+   ✓ customFieldTypeLabels (1)
+     ✓ все четыре типа подписаны по-русски 0ms
+   ✓ customEntityTypeLabels (V33) (1)
+     ✓ все три сущности подписаны по-русски 0ms
+   ❯ formatCustomValue (детальные карточки) (3)
+     ✓ NUMBER — ru-формат с запятой 13ms
+     × DATE — formatDate; битое значение не даёт «Invalid Date» 4ms
+     ✓ TEXT и SELECT — как введено 0ms
+ ✓ tests/unit/date-semantics.test.ts (17 tests) 16ms
+ ✓ tests/unit/revenue-months.test.ts (16 tests) 42ms
+ ✓ tests/unit/date-filter.test.ts (12 tests) 20ms
+ ✓ tests/unit/charset-sanity.test.ts (2 tests) 26ms
+ ❯ tests/unit/labels.test.ts (18 tests | 1 failed) 5ms
+   ✓ status badge mapping (единый источник) (7)
+     ✓ deal: WON успех, LOST ошибка, остальное нейтраль 0ms
+     ✓ invoice: PAID успех, SENT в работе, CANCELLED ошибка 0ms
+     ✓ project: COMPLETED успех, IN_PROGRESS в работе, REVIEW/ON_HOLD ожидание 0ms
+     ✓ task: DONE успех, REVIEW ожидание, неизвестный нейтраль 0ms
+     ✓ lead: CONVERTED успех, QUALIFIED в работе, LOST ошибка, NEW нейтраль 0ms
+     ✓ leadStatusLabels покрывает весь LeadStatus без пропусков 0ms
+     ✓ priorityToneClass: URGENT destructive, HIGH янтарь, остальное muted 0ms
+   ✓ formatMoney (5)
+     ✓ форматирует 0 без значения 1ms
+     ✓ форматирует сумму с разделителями 0ms
+     ✓ поддерживает дробные суммы и другие валюты 0ms
+     ✓ принимает строковое значение (как из Decimal) 0ms
+     ✓ битые числа (нечисловые строки/Infinity) — прочерк, а не мусор 0ms
+   ❯ formatDate (3)
+     ✓ пустое значение — прочерк 0ms
+     ✓ форматирует дату в ru-локали dd.mm.yyyy 0ms
+     × принимает строку 1ms
+   ✓ cn (2)
+     ✓ склеивает классы и игнорирует ложные значения 0ms
+     ✓ поздние классы побеждают по конфликтам (tailwind-merge) 0ms
+   ✓ formatCompactMoney (компактные тики осей графиков) (1)
+     ✓ тысячи — «т.», миллионы — «млн», мелкие — как есть 0ms
+ ✓ tests/unit/status-badge.test.tsx (4 tests) 4ms
+ ✓ tests/unit/chart-token-as-text.test.ts (3 tests) 21ms
+ ✓ tests/unit/lead-ingestion-xss-source.test.ts (3 tests) 21ms
+ ✓ tests/unit/route-boundaries.test.ts (13 tests) 5ms
+ ✓ tests/unit/field-naming-source.test.ts (7 tests) 15ms
+ ✓ tests/unit/no-single-click-delete-source.test.ts (5 tests) 11ms
+ ✓ tests/unit/invoice-number.test.ts (5 tests) 2ms
+ ✓ tests/unit/repo-hygiene.test.ts (4 tests) 2ms
+ ✓ tests/unit/error-messages.test.ts (8 tests) 3ms
+ ✓ tests/unit/verso-payload.test.ts (19 tests) 6ms
+ ✓ tests/unit/safe-external-href.test.ts (13 tests) 11ms
+ ✓ tests/unit/currency.test.ts (7 tests) 1ms
+ ✓ tests/unit/verso-signature.test.ts (13 tests) 2ms
+ ✓ tests/unit/no-unhandled-query-errors.test.ts (3 tests) 3ms
+ ✓ tests/unit/csv-import.test.ts (3 tests) 1ms
+ ✓ tests/unit/business-presets.test.ts (5 tests) 1ms
+ ✓ tests/unit/csv-parse.test.ts (4 tests) 1ms
+ ✓ tests/unit/money.test.ts (6 tests) 1ms
+ ✓ tests/unit/db-backup.test.ts (7 tests) 1ms
+ ✓ tests/server/users.test.ts (3 tests) 1ms
+ ✓ tests/unit/nav-map-coverage.test.ts (5 tests) 2ms
+ ✓ tests/unit/permissions.test.ts (4 tests) 1ms
+ ✓ tests/unit/verso-intake-docs.test.ts (1 test) 1ms
+ ✓ tests/app/query-error-states.test.tsx (7 tests) 73ms
+ ✓ tests/app/dashboard-widgets.test.tsx (6 tests) 63ms
+ ✓ tests/app/detail-skeleton-boundary.test.tsx (4 tests) 8ms
+ ✓ tests/unit/csv.test.ts (2 tests) 3ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/unit/custom-fields.test.ts > formatCustomValue (детальные карточки) > DATE — formatDate; битое значение не даёт «Invalid Date»
+AssertionError: expected '16.11.2026' to be '17.11.2026' // Object.is equality
+
+Expected: "17.11.2026"
+Received: "16.11.2026"
+
+ ❯ tests/unit/custom-fields.test.ts:85:53
+     83|
+     84|   it("DATE — formatDate; битое значение не даёт «Invalid Date»", () =>…
+     85|     expect(formatCustomValue("DATE", "2026-11-17")).toBe("17.11.2026")
+       |                                                     ^
+     86|     expect(formatCustomValue("DATE", "мусор")).toBe("—")
+     87|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/unit/labels.test.ts > formatDate > принимает строку
+AssertionError: expected '14.01.2026' to be '15.01.2026' // Object.is equality
+
+Expected: "15.01.2026"
+Received: "14.01.2026"
+
+ ❯ tests/unit/labels.test.ts:119:48
+    117|
+    118|   it("принимает строку", () => {
+    119|     expect(formatDate("2026-01-15T00:00:00Z")).toBe("15.01.2026")
+       |                                                ^
+    120|   })
+    121| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  2 failed | 56 passed (58)
+      Tests  2 failed | 500 passed (502)
+   Start at  21:28:05
+   Duration  25.57s (import 49%, tests 33%, environment 15%, transform 2%)
+

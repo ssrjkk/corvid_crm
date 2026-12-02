@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { makeCaller, resetDb } from "../helpers"
+import { invoiceTotal } from "@/lib/money"
 
 beforeAll(async () => {
   await resetDb()
@@ -119,5 +120,43 @@ describe("invoices.getById", () => {
   it("несуществующий счёт — null", async () => {
     const caller = makeCaller("VIEWER")
     expect(await caller.invoices.getById({ id: "ghost" })).toBeNull()
+  })
+})
+
+/**
+ * Итог хранится в колонке `total` (W4), а не пересобирается на каждый рендер:
+ * список его отдаёт без `items`, печать — из позиций. Значит расходимость
+ * «список ↔ печать» — это дефект записи, и ловить его обязан тест на одной и
+ * той же строке. Тест выше (позиции сохраняются с суммой qty × price) считает
+ * итог из `items` локально и проходит даже при `total = 0` — проверено мутацией
+ * M39, поэтому ниже стоит сравнение именно с колонкой.
+ */
+describe("invoices: сохранённый итог = суммы позиций (W4)", () => {
+  it("колонка total заполнена при создании", async () => {
+    const caller = makeCaller("ADMIN")
+    const created = await caller.invoices.create({
+      items: [
+        { name: "Дизайн", qty: 1, price: 30000 },
+        { name: "Вёрстка", qty: 3, price: 10000 },
+      ],
+    })
+    expect(created.total).toBe(60000)
+  })
+
+  it("список, деталь и сумма строк называют одно число", async () => {
+    const caller = makeCaller("ADMIN")
+    const created = await caller.invoices.create({
+      items: [
+        { name: "Консультация", qty: 2, price: 1234.56 },
+        { name: "Правки", qty: 1, price: 0.05 },
+      ],
+    })
+    const detail = await caller.invoices.getById({ id: created.id })
+    const list = await caller.invoices.getAll({})
+    const row = list.items.find((invoice) => invoice.id === created.id)
+
+    expect(row, "новых счетов нет в списке — фильтр страницы ломается").toBeDefined()
+    expect(row?.total).toBe(detail.total)
+    expect(detail.total).toBe(invoiceTotal(detail.items))
   })
 })

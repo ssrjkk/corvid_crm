@@ -1,10 +1,12 @@
 # Corvid CRM: жестокий промпт
 
 **Режим:** без пощады к недоказанным утверждениям.
-**База:** `ssrjkk/corvid_crm`, `main` @ `3bc34c0` (проверено 01.12.2026 через
-`gh api repos/ssrjkk/corvid_crm/commits/main`; `57880da` был актуален 23.11.2026).
-Локальное дерево `_v3/r7/forms_intake/corvid` содержит правки после `3bc34c0` и
-пока не запушено. Перед началом сверь SHA: если `main` ушёл — аудит заново.
+**База:** `ssrjkk/corvid_crm`, `main` @ `3790c15` (проверено 02.12.2026 через
+`gh api repos/ssrjkk/corvid_crm/commits/main`; волны 0–3 и код волны 4 ушли в `main`
+через PR #17–#21, `3bc34c0` было актуально 01.12.2026, `57880da` — 23.11.2026).
+Локальное дерево `_v3/r7/forms_intake/corvid` — ветка `chore/wave4-doc-counters`
+(хвост волны 4: гейты M38–M40, замер масштаба, счётчики документов). Перед началом
+сверь SHA: если `main` ушёл — аудит заново.
 **Каноническая копия:** только этот файл. Не дублируй его в README, docs, AGENTS и не создавай `PROMPT-final`, `prompt-v2`, архивы и форки.
 
 ## 0. Контракт
@@ -48,13 +50,13 @@
 - ~~`README.md:68` — «a11y (5)»~~ Снято 24.11.2026: счётчики синхронизированы (на тот момент 200 vitest + 23 e2e, a11y 6; живые счётчики — только в README.ru.md и на витрине под гейтом, здесь они не дублируются). Держать синхронизацию при каждом изменении — с 01.12.2026 счётчики сверяет `tests/unit/docs-counters.test.ts` (витрина ↔ README ↔ `playwright test --list` ↔ обход `tests/`), а `scripts/check-test-count.mjs` в CI сверяет сам README со строкой итога прогона. #176: витрина (`src/app/page.tsx`, `docs/index.html`) и SKILL на 01.12.2026 всё ещё публиковали 200/23 — исправлено и доказано мутациями S1–S6 (`.evidence/corvid-ui/showcase-176-mutate.driver.log`).
 - ~~`.github/workflows/ci.yml` — нет шага `npm audit`~~ Снято 24.11.2026: добавлен гейт `npm audit --audit-level=high`; обещание «0 уязвимостей» теперь проверяется CI.
 - ~~Dependabot alert #3 — open, high: `effect@3.20.0`~~ Снято 24.11.2026: `overrides.effect = 3.22.1`, `npm audit` = 0, `prisma generate`/build/e2e зелёные. После пуша проверить, что алерт закрылся на GitHub.
-- 9 процедур `getAll` (`deals`, `companies`, `contacts`, `invoices`, `tasks`, `projects`, `activities`, `customFields`, `leads`) не имеют `take/skip/cursor`. Списки растут без предела.
-- CSV-экспорт сделок, компаний и контактов не содержит кастомных полей — универсальность ломается на выгрузке.
+- 9 процедур `getAll` (`activities`, `companies`, `contacts`, `customFields`, `deals`, `invoices`, `leads`, `projects`, `tasks`) закрыты лимитом: Снято 02.12.2026 (волна 4, PR #21) — все девять отдают `{items, total, limit, offset}` через `listPage` (`src/server/list-query.ts`), потолок `LIST_PAGE_MAX = 200` (`src/lib/list-limits.ts`), `total` считается по тому же `where`, что и страница. Гейт `tests/server/paged-lists.test.ts`, мутация M35. Строка не зачёркнута: её число и список роутеров сверяет с живым `appRouter` гейт `tests/unit/docs-counters.test.ts`, зачёркивание выключило бы проверку.
+- ~~CSV-экспорт сделок, компаний и контактов не содержит кастомных полей — универсальность ломается на выгрузке.~~ Снято 02.12.2026 (волна 4, PR #21): выгрузку собирает сервер (`buildExport`), кастомные поля идут двумя запросами на сущность (`customFieldColumns`), формулы экранируются, строки ограничены `EXPORT_ROW_MAX = 2000` с честным `truncated`. Гейт `tests/server/list-filters.test.ts`, мутации M36–M37.
 - ~~Нет мобильного e2e (360px)~~ Добавлен 24.11.2026. Остаётся долг: нет e2e на применение шаблона бизнеса; a11y покрывает 15 страниц (замер 02.12.2026), не все.
-- Нет теста идемпотентности `scripts/seed-demo.mjs`.
-- В модели `Invoice` нет сохранённого итога; проверь консистентность и стоимость агрегатов на больших данных.
-- Нет пагинации и лимитов на списках; проверь N+1 и индексы.
-- `vitest.config.ts`: `fileParallelism: false` — осознанно из-за SQLite; не ломай, но измерь время.
+- ~~Нет теста идемпотентности `scripts/seed-demo.mjs`.~~ Снято 02.12.2026 (волна 4): `tests/server/seed-demo-idempotency.test.ts` — отдельные счётчики по десяти таблицам, второй запуск не добавляет ни строки, плюс сверка `Invoice.total` с суммой позиций. Мутации M40a/M40b красные, логи в `.evidence/corvid-w4/`. Попутно найден и исправлен реальный дефект: сид вставлял счёт прямым `INSERT` без `total`, витрина показывала «0 ₽» при двух позициях на 60 000.
+- ~~В модели `Invoice` нет сохранённого итога; проверь консистентность и стоимость агрегатов на больших данных.~~ Снято 02.12.2026 (волна 4): колонка `total` заполняется в `invoices.create` (`src/server/routers/invoices.ts`) по канону `invoiceTotal`, сводка считается `groupBy` по таблице, а не по странице. Гейт `tests/server/invoices.test.ts` (сохранённый итог = суммы позиций) и `tests/server/invoice-overdue-parity.test.ts`, мутации M38–M39.
+- ~~Нет пагинации и лимитов на списках; проверь N+1 и индексы.~~ Снято 02.12.2026 замером, не догадкой: `.evidence/corvid-w4/SCALE.md` — 10 000 сделок / 100 этапов / 50 полей, страница `getAll` 45 мс против 190 мс у прежней неограниченной формы (лучшее из двух прогонов), `exportCsv` 240 мс на 2 000 строк при четырёх обращениях к базе — анти-N+1 проверен счётчиком вызовов делегатов Prisma, встроенным в тот же тест (`.evidence/corvid-w4/scale-measure.txt`, `scale-measure-2.txt`). Индексы: 30 `@@index` в `prisma/schema.prisma`, у `Deal` — companyId/contactId/stageId/ownerId/createdAt; план запросов (`EXPLAIN`) не замерялся — это остаток долга.
+- `vitest.config.ts`: `fileParallelism: false` — осознанно из-за SQLite; не ломай, но измерь время. Измерено 02.12.2026 на финальном дереве: `npm test` = `502 теста / 58 файлов` за `141.22 s`, из них `import 85 %` (`.evidence/corvid-w4/npm-test.txt`; перезапуск на дереве коммита — `128.52 s` при тех же `58/502`, `.evidence/corvid-w4/npm-test-final.txt`). `--isolate=false` даёт `25.57 s`, но рвёт два теста, пишущих в `process.env.TZ`, — принято решение не включать; причина найдена (`tests/server/analytics.test.ts`, `tests/server/list-filters.test.ts`).
 - README, лендинг и скилл содержат ручные счётчики — после каждого изменения синхронизируй с логом или генерируй. Снято 01.12.2026: `tests/unit/docs-counters.test.ts`.
 - ~~Серверные процедуры есть, UI их не вызывает~~ Снято 02.12.2026 (волна 1): правка задачи живёт в `src/components/task-editor.tsx` и вызывается с `/tasks` и `/tasks/board`; удаления компаний, контактов, проектов, активностей и задач — через `ConfirmDelete` + `usePermissions().canDelete`; мёртвые `tasks.getById` и `projects.updateStatus` удалены. Доказательства мутациями — в теле PR.
 - `Task.assigneeId` write-only: `users`-роутер отдаёт только `me`, поэтому назначить исполнителя с экрана нельзя ни при создании, ни в правке. Подтверждено 02.12.2026 greppом `assignee` по `src/app` — ноль попаданий. Решать вместе с вилкой «single-tenant»: список пользователей имеет смысл только если записей больше одного человека.

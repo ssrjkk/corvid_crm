@@ -1,0 +1,70 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+ ❯ tests/server/invoices.test.ts (10 tests | 2 failed) 334ms
+   ✓ invoices.create (2)
+     ✓ номер присваивается автоматически и растёт 94ms
+     ✓ позиции сохраняются с суммой qty × price 10ms
+   ✓ invoices.create: целостность номеров (V26) (2)
+     ✓ серия создаёт уникальные возрастающие номера 7ms
+     ✓ после удаления номера не конфликтуют (UNIQUE), счёт создаётся 13ms
+   ✓ invoices.updateStatus (1)
+     ✓ PAID ставит paidAt, возврат в DRAFT сбрасывает 10ms
+   ✓ invoices.delete (2)
+     ✓ удаляет счёт вместе с позициями (cascade) 14ms
+     ✓ регресс V22: VIEWER и MANAGER не могут удалять счёт (право только у ADMIN) 13ms
+   ✓ invoices.getById (1)
+     ✓ несуществующий счёт — null 1ms
+   ❯ invoices: сохранённый итог = суммы позиций (W4) (2)
+     × колонка total заполнена при создании 17ms
+     × список, деталь и сумма строк называют одно число 17ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/server/invoices.test.ts > invoices: сохранённый итог = суммы позиций (W4) > колонка total заполнена при создании
+AssertionError: expected +0 to be 60000 // Object.is equality
+
+- Expected
++ Received
+
+- 60000
++ 0
+
+ ❯ tests/server/invoices.test.ts:144:27
+    142|       ],
+    143|     })
+    144|     expect(created.total).toBe(60000)
+       |                           ^
+    145|   })
+    146|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/server/invoices.test.ts > invoices: сохранённый итог = суммы позиций (W4) > список, деталь и сумма строк называют одно число
+AssertionError: expected +0 to be 2469.17 // Object.is equality
+
+- Expected
++ Received
+
+- 2469.17
++ 0
+
+ ❯ tests/server/invoices.test.ts:161:26
+    159|     expect(row, "новых счетов нет в списке — фильтр страницы ломается"…
+    160|     expect(row?.total).toBe(detail.total)
+    161|     expect(detail.total).toBe(invoiceTotal(detail.items))
+       |                          ^
+    162|   })
+    163| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 8 passed (10)
+   Start at  21:18:10
+   Duration  9.13s (import 86%, tests 8%, transform 6%)
+

@@ -167,11 +167,22 @@ async function main() {
   const invoiceCount = db.prepare("SELECT COUNT(*) AS c FROM Invoice").get().c
   if (invoiceCount === 0) {
     const invoiceId = genId()
+    // `total` хранится (W4), и список/печать/сводка показывают именно его,
+    // поэтому прямая вставка считает итог из тех же позиций, что добавляются
+    // ниже. Арифметика повторяет src/lib/money.ts: строка к копейкам, затем итог.
+    const ITEMS = [
+      { name: "Дизайн главной страницы", qty: 1, price: 30000 },
+      { name: "Вёрстка и валидация", qty: 3, price: 10000 },
+    ]
+    const lineTotal = (item) => Math.round(item.qty * item.price * 100) / 100
+    const total =
+      Math.round(ITEMS.reduce((sum, item) => sum + lineTotal(item), 0) * 100) / 100
     db.prepare(
-      "INSERT INTO Invoice (id, number, status, issueDate, currency, note, companyId, dealId, createdAt, updatedAt) VALUES (?, 'INV-0001', 'DRAFT', ?, 'RUB', ?, ?, ?, ?, ?)"
+      "INSERT INTO Invoice (id, number, status, issueDate, currency, total, note, companyId, dealId, createdAt, updatedAt) VALUES (?, 'INV-0001', 'DRAFT', ?, 'RUB', ?, ?, ?, ?, ?, ?)"
     ).run(
       invoiceId,
       now(),
+      total,
       "Демо-счёт для проверки печатной формы",
       demoCompanyId ?? null,
       demoDealId ?? null,
@@ -181,8 +192,9 @@ async function main() {
     const insertItem = db.prepare(
       "INSERT INTO InvoiceItem (id, name, qty, price, position, invoiceId) VALUES (?, ?, ?, ?, ?, ?)"
     )
-    insertItem.run(genId(), "Дизайн главной страницы", 1, 30000, 0, invoiceId)
-    insertItem.run(genId(), "Вёрстка и валидация", 3, 10000, 1, invoiceId)
+    for (const [position, item] of ITEMS.entries()) {
+      insertItem.run(genId(), item.name, item.qty, item.price, position, invoiceId)
+    }
     console.log("created: INV-0001 с двумя позициями")
   }
 

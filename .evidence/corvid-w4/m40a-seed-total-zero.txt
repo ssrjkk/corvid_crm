@@ -1,0 +1,45 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+ ❯ tests/server/seed-demo-idempotency.test.ts (3 tests | 1 failed) 2226ms
+   ❯ seed-demo: повторный запуск и честный итог (W4.4) (3)
+     ✓ первый запуск наполняет базу, а не оставляет её пустой 333ms
+     ✓ второй запуск не добавляет ни одной строки 316ms
+     × итог каждого счёта равен сумме его позиций 6ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/server/seed-demo-idempotency.test.ts > seed-demo: повторный запуск и честный итог (W4.4) > итог каждого счёта равен сумме его позиций
+AssertionError: итог в таблице ≠ сумма строк: [{"number":"INV-0001","stored":0,"sum":60000}]: expected [ { number: 'INV-0001', …(2) } ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   {
++     "number": "INV-0001",
++     "stored": 0,
++     "sum": 60000,
++   },
++ ]
+
+ ❯ tests/server/seed-demo-idempotency.test.ts:126:7
+    124|       drifted.filter((row) => row.stored !== row.sum),
+    125|       `итог в таблице ≠ сумма строк: ${JSON.stringify(drifted)}`,
+    126|     ).toEqual([])
+       |       ^
+    127|   })
+    128| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  21:18:28
+   Duration  3.82s (tests 96%, import 2%, transform 1%)
+
