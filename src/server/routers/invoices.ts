@@ -5,23 +5,77 @@ import { createInvoiceWithNumber, formatInvoiceNumber } from "../invoice-number"
 import { defaultCurrencySchema } from "../currency"
 import {
   invoiceItemsSchema,
+  isoDaySchema,
+  listPageSchema,
   optionalDateStringSchema,
   optionalText,
   LIMITS,
 } from "../validation"
+import { listPage } from "../list-query"
+import { sumByCurrency, type CurrencyTotal } from "@/lib/currency"
+import { invoiceTotal } from "@/lib/money"
+import { isoDateOnly } from "@/lib/labels"
+import { InvoiceStatus } from "@/generated/prisma/client"
 
 export const invoicesRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.invoice.findMany({
-      include: {
-        items: true,
-        company: true,
-        contact: true,
-        deal: true,
-      },
-      orderBy: { createdAt: "desc" },
-    })
+  getAll: authedProcedure.input(listPageSchema.optional()).query(async ({ input }) => {
+    return listPage(
+      input,
+      (page) =>
+        prisma.invoice.findMany({
+          // `items` в список не едут (W4): строке нужен итог, а он лежит в
+          // `total`. Позиции остаются в getById — там, где их печатают.
+          include: {
+            company: true,
+            contact: true,
+            deal: true,
+          },
+          orderBy: { createdAt: "desc" },
+          take: page.take,
+          skip: page.skip,
+        }),
+      () => prisma.invoice.count(),
+    )
   }),
+
+  /**
+   * Сводка страницы (W4): деньги складываются по всей таблице, потому что
+   * список на экране — уже одна страница. Складывать строки страницы означало
+   * бы показывать «Выставлено: 124 000 ₽» над 10 000 счетов.
+   *
+   * `overdueBefore` — календарный день зрителя (YYYY-MM-DD). Счёт считает по
+   * каноническому дню `dueDate`, и правило совпадает с подсветкой строки:
+   * `isPastDateOnly(due, now)` истинно ровно тогда, когда день счёта раньше
+   * локального дня `now` (гейт tests/server/invoice-overdue-parity.test.ts).
+   */
+  summary: authedProcedure
+    .input(z.object({ overdueBefore: isoDaySchema.optional() }).optional())
+    .query(async ({ input }) => {
+      const cutoff = new Date(
+        `${input?.overdueBefore ?? isoDateOnly(new Date())}T00:00:00.000Z`,
+      )
+      const [grouped, overdue] = await Promise.all([
+        prisma.invoice.groupBy({
+          by: ["status", "currency"],
+          where: { status: { in: [InvoiceStatus.SENT, InvoiceStatus.PAID] } },
+          _sum: { total: true },
+        }),
+        prisma.invoice.count({
+          where: { status: InvoiceStatus.SENT, dueDate: { lt: cutoff } },
+        }),
+      ])
+      const totalsFor = (status: InvoiceStatus): CurrencyTotal[] =>
+        sumByCurrency(
+          grouped
+            .filter((row) => row.status === status)
+            .map((row) => ({ amount: Number(row._sum.total ?? 0), currency: row.currency })),
+        )
+      return {
+        issued: totalsFor(InvoiceStatus.SENT),
+        received: totalsFor(InvoiceStatus.PAID),
+        overdue,
+      }
+    }),
 
   getById: authedProcedure
     .input(z.object({ id: z.string() }))
@@ -61,6 +115,9 @@ export const invoicesRouter = router({
             data: {
               number,
               currency: input.currency,
+              // Итог пишется один раз вместе с позициями (W4): список, печать и
+              // сводка показывают одно число, а не пересобирают его из строк.
+              total: invoiceTotal(input.items),
               note: input.note,
               dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
               companyId: input.companyId,

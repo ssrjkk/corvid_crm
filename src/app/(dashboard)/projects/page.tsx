@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
@@ -19,8 +19,10 @@ import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
-import { downloadCsv } from "@/lib/csv"
-import { projectStatusLabels, dateOnlyAnchor, isoDateOnly, isoLocalDay } from "@/lib/labels"
+import { saveCsvText } from "@/lib/csv"
+import { projectStatusLabels, dateOnlyAnchor, isoDateOnly } from "@/lib/labels"
+import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT, PICKER_INPUT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
 
 export default function ProjectsPage() {
   const { canWrite, canDelete } = usePermissions()
@@ -32,13 +34,29 @@ export default function ProjectsPage() {
   const [statusFilter, setStatusFilter] = useState("ALL")
   const [deadlineFrom, setDeadlineFrom] = useState("")
   const [deadlineTo, setDeadlineTo] = useState("")
-  
+  const [skip, setSkip] = useState(0)
+
   const utils = trpc.useUtils()
-  const { data: projects, isLoading, isError, refetch } = trpc.projects.getAll.useQuery()
-  const { data: deals, isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery()
+  // Фильтры уходят на сервер (W4): сравнение дедлайна идёт по каноническому
+  // date-only дню — ровно так же, как его печатает `isoDateOnly` на карточке.
+  const listInput = {
+    take: LIST_PAGE_DEFAULT,
+    skip,
+    ...(statusFilter === "ALL" ? {} : { status: statusFilter as "PLANNING" | "IN_PROGRESS" | "REVIEW" | "COMPLETED" | "ON_HOLD" | "CANCELLED" }),
+    ...(deadlineFrom ? { deadlineFrom } : {}),
+    ...(deadlineTo ? { deadlineTo } : {}),
+  }
+  const { data, isLoading, isError, refetch } = trpc.projects.getAll.useQuery(listInput)
+  const projects = data?.items ?? []
+  const total = data?.total ?? 0
+  const { data: dealPage, isError: dealsFailed, refetch: refetchDeals } =
+    trpc.deals.getAll.useQuery(PICKER_INPUT)
+  const deals = dealPage?.items ?? []
   const createProject = trpc.projects.create.useMutation({
     onSuccess: () => {
       utils.projects.getAll.invalidate()
+      // Новый проект — на первой странице; с третьей его не видно.
+      setSkip(0)
       setOpen(false)
       setName("")
       setDescription("")
@@ -74,22 +92,6 @@ export default function ProjectsPage() {
 
   // Лейблы статуса — только projectStatusLabels из @/lib/labels.ts. Локальных копий нет.
 
-  const filteredProjects = useMemo(() => {
-    return projects?.filter((project) => {
-      if (statusFilter !== "ALL" && project.status !== statusFilter) return false
-      if (deadlineFrom || deadlineTo) {
-        // «гггг-мм-дд» сравниваются лексикочески = хронологически; сравнение
-        // мгновенных значений с локальной полуночью съедает сутки в зонах
-        // западнее UTC и тащит в выборку день «по».
-        const deadline = isoDateOnly(project.deadline)
-        if (!deadline) return false
-        if (deadlineFrom && deadline < deadlineFrom) return false
-        if (deadlineTo && deadline > deadlineTo) return false
-      }
-      return true
-    })
-  }, [projects, statusFilter, deadlineFrom, deadlineTo])
-
   const activeFilterCount = [
     statusFilter !== "ALL",
     Boolean(deadlineFrom),
@@ -100,23 +102,27 @@ export default function ProjectsPage() {
     setStatusFilter("ALL")
     setDeadlineFrom("")
     setDeadlineTo("")
+    setSkip(0)
   }
 
-  const exportCsv = () => {
-    const rows = filteredProjects ?? []
-    downloadCsv("projects.csv", [
-      ["Название", "Статус", "Сделка", "Старт", "Дедлайн", "Задач", "Создан"],
-      ...rows.map((project) => [
-        project.name,
-        projectStatusLabels[project.status] ?? project.status,
-        project.deal?.title ?? "",
-        isoDateOnly(project.startDate),
-        isoDateOnly(project.deadline),
-        project._count?.tasks ?? 0,
-        isoLocalDay(project.createdAt),
-      ]),
-    ])
-    toast.success("CSV экспортирован")
+  // Выгрузку строит сервер (W4): строки за фильтрами, а не только экран.
+  const exportCsv = async () => {
+    try {
+      const file = await utils.projects.exportCsv.fetch({
+        ...(statusFilter === "ALL" ? {} : { status: statusFilter as "PLANNING" | "IN_PROGRESS" | "REVIEW" | "COMPLETED" | "ON_HOLD" | "CANCELLED" }),
+        ...(deadlineFrom ? { deadlineFrom } : {}),
+        ...(deadlineTo ? { deadlineTo } : {}),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
+      saveCsvText(file.filename, file.csv)
+      toast.success(
+        file.truncated
+          ? `Выгружено ${file.rowCount} из ${file.total} строк — потолок выгрузки ${EXPORT_ROW_MAX}`
+          : `CSV экспортирован: ${file.rowCount} строк`,
+      )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось выгрузить CSV")
+    }
   }
 
   return (
@@ -136,7 +142,10 @@ export default function ProjectsPage() {
               <Label htmlFor="projects-status-filter">Статус</Label>
               <Select
                 value={statusFilter}
-                onValueChange={(next: string) => setStatusFilter(next)}
+                onValueChange={(next: string) => {
+                  setStatusFilter(next)
+                  setSkip(0)
+                }}
                 items={{
                   ALL: "Все статусы",
                   PLANNING: "Планирование",
@@ -168,7 +177,10 @@ export default function ProjectsPage() {
                   id="projects-deadline-from"
                   type="date"
                   value={deadlineFrom}
-                  onChange={(event) => setDeadlineFrom(event.target.value)}
+                  onChange={(event) => {
+                    setDeadlineFrom(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
               <div className="grid gap-2">
@@ -177,7 +189,10 @@ export default function ProjectsPage() {
                   id="projects-deadline-to"
                   type="date"
                   value={deadlineTo}
-                  onChange={(event) => setDeadlineTo(event.target.value)}
+                  onChange={(event) => {
+                    setDeadlineTo(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
             </div>
@@ -206,13 +221,13 @@ export default function ProjectsPage() {
                     value={dealId}
                     onValueChange={(v: string) => setDealId(v)}
                     required
-                    items={Object.fromEntries((deals ?? []).map((deal) => [deal.id, deal.title]))}
+                    items={Object.fromEntries(deals.map((deal) => [deal.id, deal.title]))}
                   >
                     <SelectTrigger id="deal">
                       <SelectValue placeholder="Выберите сделку" />
                     </SelectTrigger>
                     <SelectContent>
-                      {deals?.map((deal) => (
+                      {deals.map((deal) => (
                         <SelectItem key={deal.id} value={deal.id}>
                           {deal.title}
                         </SelectItem>
@@ -253,7 +268,7 @@ export default function ProjectsPage() {
         <QueryError subject="проекты" onRetry={refetch} />
       ) : (
         <>
-          {filteredProjects?.length === 0 && (
+          {projects.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {activeFilterCount > 0
                 ? "Нет проектов по выбранным фильтрам"
@@ -261,7 +276,7 @@ export default function ProjectsPage() {
             </p>
           )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredProjects?.map((project) => (
+            {projects.map((project) => (
             <Card key={project.id} className="min-w-0 transition-colors hover:border-primary/40">
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -309,6 +324,7 @@ export default function ProjectsPage() {
             </Card>
           ))}
           </div>
+          <ListPagination label="проектов" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
         </>
       )}
     </div>

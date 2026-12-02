@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
@@ -21,8 +21,10 @@ import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
-import { downloadCsv } from "@/lib/csv"
-import { priorityLabels, priorityToneClass, taskStatusLabels, dateOnlyAnchor, isoDateOnly, isoLocalDay } from "@/lib/labels"
+import { saveCsvText } from "@/lib/csv"
+import { priorityLabels, priorityToneClass, dateOnlyAnchor } from "@/lib/labels"
+import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
 
 export default function TasksPage() {
   const { canWrite, canDelete } = usePermissions()
@@ -34,9 +36,22 @@ export default function TasksPage() {
   const [priorityFilter, setPriorityFilter] = useState("ALL")
   const [dueFrom, setDueFrom] = useState("")
   const [dueTo, setDueTo] = useState("")
-  
+  const [skip, setSkip] = useState(0)
+
   const utils = trpc.useUtils()
-  const { data: tasks, isLoading, isError, refetch } = trpc.tasks.getAll.useQuery()
+  // Фильтры уходят на сервер (W4): срок режется по каноническому date-only дню,
+  // как его печатает карточка, а пустой срок из выборки выпадает и без фильтра.
+  const listInput = {
+    take: LIST_PAGE_DEFAULT,
+    skip,
+    ...(statusFilter === "ALL" ? {} : { status: statusFilter as "TODO" | "IN_PROGRESS" | "REVIEW" | "DONE" | "CANCELLED" }),
+    ...(priorityFilter === "ALL" ? {} : { priority: priorityFilter as "LOW" | "MEDIUM" | "HIGH" | "URGENT" }),
+    ...(dueFrom ? { dueFrom } : {}),
+    ...(dueTo ? { dueTo } : {}),
+  }
+  const { data, isLoading, isError, refetch } = trpc.tasks.getAll.useQuery(listInput)
+  const tasks = data?.items ?? []
+  const total = data?.total ?? 0
   const createTask = trpc.tasks.create.useMutation({
     onSuccess: () => {
       utils.tasks.getAll.invalidate()
@@ -79,23 +94,6 @@ export default function TasksPage() {
   // Лейблы/тон статуса и приоритета — только из @/lib/labels.ts (taskStatusLabels,
   // priorityLabels, priorityToneClass). Локальных копий мапов здесь нет.
 
-  const filteredTasks = useMemo(() => {
-    return tasks?.filter((task) => {
-      if (statusFilter !== "ALL" && task.status !== statusFilter) return false
-      if (priorityFilter !== "ALL" && task.priority !== priorityFilter) return false
-      if (dueFrom || dueTo) {
-        // «гггг-мм-дд» сравниваются лексикочески = хронологически; сравнение
-        // мгновенных значений с локальной полуночью съедает сутки в зонах
-        // западнее UTC и тащит в выборку день «по».
-        const due = isoDateOnly(task.dueDate)
-        if (!due) return false
-        if (dueFrom && due < dueFrom) return false
-        if (dueTo && due > dueTo) return false
-      }
-      return true
-    })
-  }, [tasks, statusFilter, priorityFilter, dueFrom, dueTo])
-
   const activeFilterCount = [
     statusFilter !== "ALL",
     priorityFilter !== "ALL",
@@ -108,24 +106,28 @@ export default function TasksPage() {
     setPriorityFilter("ALL")
     setDueFrom("")
     setDueTo("")
+    setSkip(0)
   }
 
-  const exportCsv = () => {
-    const rows = filteredTasks ?? []
-    downloadCsv("tasks.csv", [
-      ["Название", "Описание", "Статус", "Приоритет", "Срок", "Сделка", "Проект", "Создана"],
-      ...rows.map((task) => [
-        task.title,
-        task.description ?? "",
-        taskStatusLabels[task.status] ?? task.status,
-        priorityLabels[task.priority] ?? task.priority,
-        isoDateOnly(task.dueDate),
-        task.deal?.title ?? "",
-        task.project?.name ?? "",
-        isoLocalDay(task.createdAt),
-      ]),
-    ])
-    toast.success("CSV экспортирован")
+  // Выгрузку строит сервер (W4): строки за фильтрами, а не только экран.
+  const exportCsv = async () => {
+    try {
+      const file = await utils.tasks.exportCsv.fetch({
+        ...(statusFilter === "ALL" ? {} : { status: statusFilter as "TODO" | "IN_PROGRESS" | "REVIEW" | "DONE" | "CANCELLED" }),
+        ...(priorityFilter === "ALL" ? {} : { priority: priorityFilter as "LOW" | "MEDIUM" | "HIGH" | "URGENT" }),
+        ...(dueFrom ? { dueFrom } : {}),
+        ...(dueTo ? { dueTo } : {}),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
+      saveCsvText(file.filename, file.csv)
+      toast.success(
+        file.truncated
+          ? `Выгружено ${file.rowCount} из ${file.total} строк — потолок выгрузки ${EXPORT_ROW_MAX}`
+          : `CSV экспортирован: ${file.rowCount} строк`,
+      )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось выгрузить CSV")
+    }
   }
 
   return (
@@ -145,7 +147,10 @@ export default function TasksPage() {
               <Label htmlFor="tasks-status-filter">Статус</Label>
               <Select
                 value={statusFilter}
-                onValueChange={(next: string) => setStatusFilter(next)}
+                onValueChange={(next: string) => {
+                  setStatusFilter(next)
+                  setSkip(0)
+                }}
                 items={{
                   ALL: "Все статусы",
                   TODO: "К выполнению",
@@ -172,7 +177,10 @@ export default function TasksPage() {
               <Label htmlFor="tasks-priority-filter">Приоритет</Label>
               <Select
                 value={priorityFilter}
-                onValueChange={(next: string) => setPriorityFilter(next)}
+                onValueChange={(next: string) => {
+                  setPriorityFilter(next)
+                  setSkip(0)
+                }}
                 items={{
                   ALL: "Все приоритеты",
                   LOW: "Низкий",
@@ -200,7 +208,10 @@ export default function TasksPage() {
                   id="tasks-due-from"
                   type="date"
                   value={dueFrom}
-                  onChange={(event) => setDueFrom(event.target.value)}
+                  onChange={(event) => {
+                    setDueFrom(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
               <div className="grid gap-2">
@@ -209,7 +220,10 @@ export default function TasksPage() {
                   id="tasks-due-to"
                   type="date"
                   value={dueTo}
-                  onChange={(event) => setDueTo(event.target.value)}
+                  onChange={(event) => {
+                    setDueTo(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
             </div>
@@ -262,7 +276,7 @@ export default function TasksPage() {
         <QueryError subject="задачи" onRetry={refetch} />
       ) : (
         <>
-          {filteredTasks?.length === 0 && (
+          {tasks.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {activeFilterCount > 0
                 ? "Нет задач по выбранным фильтрам"
@@ -270,7 +284,7 @@ export default function TasksPage() {
             </p>
           )}
           <div className="space-y-2">
-            {filteredTasks?.map((task) => (
+            {tasks.map((task) => (
             <Card key={task.id} className="min-w-0">
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -347,6 +361,7 @@ export default function TasksPage() {
             </Card>
           ))}
           </div>
+          <ListPagination label="задач" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
         </>
       )}
     </div>

@@ -1,4 +1,5 @@
 import { expect, request as apiRequest, test, type APIRequestContext } from "@playwright/test"
+import { listAll } from "./trpc-list"
 
 /**
  * Матрица прав в реальном UI под ролью VIEWER: читать можно всё,
@@ -22,17 +23,10 @@ const SURFACES = [
   { path: "/tasks", name: `${MARKER}-задача`, label: /^Удалить задачу/ },
 ] as const
 
-function unwrap(body: unknown) {
-  const entry = Array.isArray(body) ? body[0] : body
-  return (entry as { result?: { data?: { json?: unknown } } })?.result?.data?.json
-}
-
 type Row = { id: string; name?: string; title?: string; firstName?: string }
 
 async function rows(admin: APIRequestContext, router: string) {
-  const res = await admin.get(`/api/trpc/${router}.getAll`)
-  expect(res.ok(), `${router}.getAll: ${await res.text()}`).toBe(true)
-  return (unwrap(await res.json()) ?? []) as Row[]
+  return listAll<Row>(admin, `${router}.getAll`)
 }
 
 async function mutate(admin: APIRequestContext, path: string, payload: unknown) {

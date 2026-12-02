@@ -11,17 +11,92 @@ import {
   customFieldValuesSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
+import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
+import { createdAtWindow, searchOr } from "../filters"
+import {
+  exportRequestSchema,
+  instantRangeSchema,
+  listPageSchema,
+  searchSchema,
+} from "../validation"
+import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { dayKeyInZone } from "@/lib/labels"
 import { CustomEntityType } from "@/generated/prisma/client"
+import type { Prisma } from "@/generated/prisma/client"
+
+const companiesFilterSchema = instantRangeSchema.extend({ search: searchSchema })
+
+const companiesListSchema = listPageSchema.merge(companiesFilterSchema)
+
+/** Выгрузка делит предикат со списком (W4). */
+const companiesExportSchema = companiesFilterSchema.merge(exportRequestSchema)
+
+function companiesWhere(
+  input: z.infer<typeof companiesFilterSchema> | undefined,
+): Prisma.CompanyWhereInput {
+  const createdAt = createdAtWindow(input ?? {})
+  // Тот же предикат, что резал массив на странице: подстрока по name ИЛИ
+  // email + окно по локальным суткам создания.
+  const OR = searchOr(input?.search, ["name", "email"])
+  return {
+    ...(OR ? { OR } : {}),
+    ...(createdAt ? { createdAt } : {}),
+  }
+}
 
 export const companiesRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.company.findMany({
-      include: {
-        _count: { select: { contacts: true, deals: true } },
-      },
-      orderBy: { createdAt: "desc" },
-    })
-  }),
+  getAll: authedProcedure
+    .input(companiesListSchema.optional())
+    .query(async ({ input }) => {
+      const where = companiesWhere(input)
+      return listPage(
+        input,
+        (page) =>
+          prisma.company.findMany({
+            where,
+            include: {
+              _count: { select: { contacts: true, deals: true } },
+            },
+            orderBy: { createdAt: "desc" },
+            take: page.take,
+            skip: page.skip,
+          }),
+        () => prisma.company.count({ where }),
+      )
+    }),
+
+  /** CSV компаний (W4): все подходящие строки, а не экран, + кастомные поля. */
+  exportCsv: authedProcedure
+    .input(companiesExportSchema.optional())
+    .query(async ({ input }) => {
+      const where = companiesWhere(input)
+      const zone = input?.timeZone ?? "UTC"
+      const [companies, total] = await Promise.all([
+        prisma.company.findMany({
+          where,
+          include: { _count: { select: { contacts: true, deals: true } } },
+          orderBy: { createdAt: "desc" },
+          take: EXPORT_ROW_MAX,
+        }),
+        prisma.company.count({ where }),
+      ])
+      const { header, rows } = await withCustomFieldColumns({
+        entityType: CustomEntityType.COMPANY,
+        records: companies,
+        header: ["Название", "Email", "Телефон", "Сайт", "Адрес", "Контактов", "Сделок", "Добавлена"],
+        rows: companies.map((company) => [
+          company.name,
+          company.email ?? "",
+          company.phone ?? "",
+          company.website ?? "",
+          company.address ?? "",
+          company._count.contacts,
+          company._count.deals,
+          dayKeyInZone(company.createdAt, zone),
+        ]),
+      })
+      return buildExport({ filename: "companies.csv", header, rows, total })
+    }),
 
   getById: authedProcedure
     .input(z.object({ id: z.string() }))

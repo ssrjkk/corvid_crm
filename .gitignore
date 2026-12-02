@@ -68,3 +68,10 @@ backups/
 
 # generated prisma client
 src/generated/
+
+# снимок базы из окна доказательств: бинарник, а не журнал
+*.db.snapshot-*
+# Кадры живого рендера (3,8 МБ дублей) остаются локально: воспроизводятся
+# `node scripts/screenshots.mjs`, а журнал мутаций — .md рядом с ними — коммитится.
+.evidence/**/screens/
+.evidence/**/*.png

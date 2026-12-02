@@ -42,7 +42,7 @@ function isoOf(screenDate: string) {
 // Поле «дата без времени»: форма отдаёт "2026-12-05", БД хранит полночь UTC.
 const DATE_ONLY = new Date("2026-12-05T00:00:00.000Z")
 // Метка времени: 22:30 4 декабря по Гринвичу = вечер 4-го в Нью-Йорке и
-// начало ночи 5-го в Москве. Ровно тот случай, где UTC-сре́з врал.
+// начало ночи 5-го в Москве. Ровно тот случай, где UTC-срез врал.
 const STAMP = new Date("2026-12-04T22:30:00.000Z")
 
 describe("гейт: смена TZ внутри процесса действительно работает", () => {
@@ -155,7 +155,7 @@ describe("гейт: календарные поля читаются тольк�
 
   const files = tsxFiles(APP_DIR)
   const banned: Array<[string, RegExp]> = [
-    ["UTC-сре́з метки времени", /\.toISOString\(\)\.slice\(0,\s*10\)/],
+    ["UTC-срез метки времени", /\.toISOString\(\)\.slice\(0,\s*10\)/],
     ["локальный Intl в обход labels", /\.toLocaleDateString\(/],
     ["formatDate по date-only полю", /formatDate\(\s*[\w?.]+\.(dueDate|deadline|startDate)\s*\)/],
     ["new Date по date-only полю", /new Date\(\s*[\w?.]+\.(dueDate|deadline|startDate)\s*\)/],

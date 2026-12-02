@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { QueryError } from "@/components/query-error"
 import { dateOnlyAnchor, taskStatusLabels } from "@/lib/labels"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
 type CalendarEvent = {
   id: string
@@ -38,8 +39,10 @@ export default function CalendarPage() {
   // The current date is only known on the client, so initialise it after mount.
   // This keeps the page prerenderable under Cache Components.
   const [currentMonth, setCurrentMonth] = useState<Date | null>(null)
-  const { data: tasks = [], isLoading: tasksLoading, isError: tasksFailed, refetch: refetchTasks } = trpc.tasks.getAll.useQuery()
-  const { data: projects = [], isLoading: projectsLoading, isError: projectsFailed, refetch: refetchProjects } = trpc.projects.getAll.useQuery()
+  const { data: taskPage, isLoading: tasksLoading, isError: tasksFailed, refetch: refetchTasks } = trpc.tasks.getAll.useQuery(PICKER_INPUT)
+  const { data: projectPage, isLoading: projectsLoading, isError: projectsFailed, refetch: refetchProjects } = trpc.projects.getAll.useQuery(PICKER_INPUT)
+  const tasks = taskPage?.items ?? []
+  const projects = projectPage?.items ?? []
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the calendar can only know "today" on the client; this keeps the page prerenderable

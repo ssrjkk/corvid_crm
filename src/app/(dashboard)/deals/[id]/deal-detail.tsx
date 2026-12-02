@@ -55,11 +55,12 @@ import { formatDate, formatDateOnly, formatMoney, priorityLabels, taskStatusLabe
 import { formatCustomValue } from "@/lib/custom-fields"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
 type Deal = NonNullable<RouterOutputs["deals"]["getById"]>
 type Stage = RouterOutputs["pipeline"]["getStages"][number]
-type Company = RouterOutputs["companies"]["getAll"][number]
-type Contact = RouterOutputs["contacts"]["getAll"][number]
+type Company = RouterOutputs["companies"]["getAll"]["items"][number]
+type Contact = RouterOutputs["contacts"]["getAll"]["items"][number]
 
 // Бейдж статуса — единый <StatusBadge kind="deal"> (семантика в @/lib/labels.ts).
 
@@ -68,8 +69,10 @@ export default function DealDetail({ dealId }: { dealId: string }) {
   const utils = trpc.useUtils()
   const { data: deal, isLoading, isError, refetch } = trpc.deals.getById.useQuery({ id: dealId })
   const { data: stages = [], isError: stagesFailed, refetch: refetchStages } = trpc.pipeline.getStages.useQuery()
-  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
-  const { data: contacts = [], isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery()
+  const { data: companyPage, isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery(PICKER_INPUT)
+  const { data: contactPage, isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery(PICKER_INPUT)
+  const companies = companyPage?.items ?? []
+  const contacts = contactPage?.items ?? []
   const failedLookups = [
     stagesFailed ? "этапы" : null,
     companiesFailed ? "компании" : null,

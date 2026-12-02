@@ -25,8 +25,8 @@ describe("companies", () => {
 
     const found = await admin.companies.getById({ id: company.id })
     expect(found?.email).toBe("roga@example.com")
-    const list = await makeCaller("VIEWER").companies.getAll()
-    expect(list.some((c) => c.id === company.id)).toBe(true)
+    const page = await makeCaller("VIEWER").companies.getAll()
+    expect(page.items.some((c) => c.id === company.id)).toBe(true)
   })
 
   it("update меняет поля", async () => {

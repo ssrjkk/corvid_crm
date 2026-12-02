@@ -1,4 +1,6 @@
 import { z } from "zod"
+import { lineTotal } from "@/lib/money"
+import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT, LIST_PAGE_MAX } from "@/lib/list-limits"
 
 /**
  * V31 «ВВОД»: переиспользуемые схемы валидации входа tRPC.
@@ -191,15 +193,25 @@ export const hexColorSchema = z
   .optional()
 
 /** Позиция счёта: имя с лимитом, qty > 0, цена ≥ 0. */
-export const invoiceItemSchema = z.object({
-  name: requiredText("наименование позиции"),
-  qty: z
-    .number()
-    .positive("Количество — больше нуля")
-    .max(1_000_000, "Количество слишком велико")
-    .default(1),
-  price: moneySchema.default(0),
-})
+export const invoiceItemSchema = z
+  .object({
+    name: requiredText("наименование позиции"),
+    qty: z
+      .number()
+      .positive("Количество — больше нуля")
+      .max(1_000_000, "Количество слишком велико")
+      .default(1),
+    price: moneySchema.default(0),
+  })
+  // Итог счёта хранится в колонке (W4), и backfill считает его в копейках:
+  // CAST(qty*price*100 AS INTEGER) выше 9,22·10¹⁸ SQLite не отклоняет, а молча
+  // насыщает до i64-max (замер на better-sqlite3: 1e6×1e12 → 9223372036854776000).
+  // Граница суммы позиции держит произведение в диапазоне, где SQL-округление
+  // совпадает с roundMoney даже на ties (2.675, 0.105 — ROUND() там врает).
+  .refine(
+    (item) => lineTotal(item) <= LIMITS.money,
+    `Сумма позиции — не больше ${LIMITS.money}`,
+  )
 
 /** Позиции счёта: минимум одна, максимум — лимит ресурса. */
 export const invoiceItemsSchema = z
@@ -222,3 +234,66 @@ export const customFieldValuesSchema = z
     })
   )
   .max(LIMITS.customFieldValues, `Не больше ${LIMITS.customFieldValues} полей`)
+
+/**
+ * Границы списка (W4). До этой правки все девять `getAll` отдавали таблицы
+ * целиком: 10 000 сделок = 10 000 объектов в JSON, в кэше React Query и в
+ * `useMemo` каждой фильтрации. Потолок — не «вежливая подсказка», а часть
+ * контракта: превышение ОТКЛОНЯЕТСЯ (не подрезается молча), иначе тест
+ * предельного размера нельзя было бы доказать мутацией.
+ *
+ * `LIST_PAGE_MAX` = 200: ровно столько, сколько нужно пикерам связей
+ * (компания/контакт/сделка в форме счёта), и в ~8 раз меньше худшего замера.
+ */
+// Сами числа — в @/lib/list-limits: их читают и клиентские компоненты.
+/** Пагинация списка: обе границы опциональны, у обеих есть дефолт в схеме. */
+export const listPageSchema = z.object({
+  take: z
+    .number()
+    .int("take — целое число")
+    .min(1, "take — не меньше 1")
+    .max(LIST_PAGE_MAX, `За раз — не больше ${LIST_PAGE_MAX} записей`)
+    .default(LIST_PAGE_DEFAULT),
+  skip: z.number().int("skip — целое число").min(0, "skip — не меньше 0").default(0),
+})
+
+/**
+ * Денежный диапазон фильтра списка. `moneySchema` сам по себе обязателен,
+ * поэтому здесь — именно опциональная граница, а не «0 = нет фильтра»:
+ * ноль — осмысленная сумма, и смешивать её с «поле пустое» нельзя.
+ */
+export const amountRangeSchema = z.object({
+  amountGte: moneySchema.optional(),
+  amountLte: moneySchema.optional(),
+})
+
+/**
+ * Границы-мгновения для фильтра по метке времени (createdAt). Клиент считает их
+ * из СВОИХ локальных суток (`localDayBounds` в @/lib/labels): сравнение
+ * `isoLocalDay(createdAt)` с date-only строкой работало в часовом поясе браузера,
+ * и перенос фильтра на сервер обязан сохранить те же сутки, а не переписать их на
+ * UTC-срез — иначе вернётся дефект W4 (утренние записи уезжали в «вчера»).
+ */
+export const instantRangeSchema = z.object({
+  createdGte: optionalDateStringSchema,
+  createdLt: optionalDateStringSchema,
+})
+
+/**
+ * Строка поиска списка (W4): только лимит и обрезка — поиск не обязан быть
+ * валидным адресом или датой, пустая строка означает «фильтра нет».
+ */
+export const searchSchema = z
+  .string()
+  .trim()
+  .max(LIMITS.title, `Запрос поиска — до ${LIMITS.title} символов`)
+  .optional()
+
+/**
+ * Запрос серверной CSV-выгрузки (W4). `take` сюда НЕ входит: потолок строк
+ * назначает сервер (`EXPORT_ROW_MAX`), иначе клиент мог бы попросить «весь
+ * экспорт» одним запросом. Пояс передаётся зрительский, потому что колонка
+ * «Создана» обязана совпасть с числом на карточке (дефект W2), а серверного
+ * пояса для этого мало.
+ */
+export const exportRequestSchema = z.object({ timeZone: timeZoneSchema.optional() })

@@ -3,7 +3,14 @@ import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { TaskStatus, Priority } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
+import { listPage, buildExport } from "../list-query"
+import { utcDayWindow } from "../filters"
+import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { dayKeyInZone, isoDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
 import {
+  exportRequestSchema,
+  isoDaySchema,
+  listPageSchema,
   optionalNullableDateStringSchema,
   optionalNullableText,
   optionalDateStringSchema,
@@ -11,15 +18,82 @@ import {
   titleSchema,
 } from "../validation"
 
+const tasksFilterSchema = z.object({
+  status: z.nativeEnum(TaskStatus).optional(),
+  priority: z.nativeEnum(Priority).optional(),
+  dueFrom: isoDaySchema.optional(),
+  dueTo: isoDaySchema.optional(),
+})
+
+const tasksListSchema = listPageSchema.merge(tasksFilterSchema)
+
+/** Выгрузка делит предикат со списком (W4): строки за фильтрами, а не экран. */
+const tasksExportSchema = tasksFilterSchema.merge(exportRequestSchema)
+
+function tasksWhere(
+  input: z.infer<typeof tasksFilterSchema> | undefined,
+): Prisma.TaskWhereInput {
+  const due = utcDayWindow(input?.dueFrom, input?.dueTo)
+  return {
+    ...(input?.status ? { status: input.status } : {}),
+    ...(input?.priority ? { priority: input.priority } : {}),
+    // Пустой срок из выборки выпадает и без фильтра: так вёл себя
+    // клиентский предикат (нет даты — нет строки в окне), менять семантику
+    // пагинация не вправе.
+    ...(due ? { dueDate: { not: null, ...due } } : {}),
+  }
+}
+
 export const tasksRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.task.findMany({
-      include: {
-        deal: true,
-        project: true,
-        assignee: true,
-      },
-      orderBy: [{ status: "asc" }, { dueDate: "asc" }],
+  getAll: authedProcedure.input(tasksListSchema.optional()).query(async ({ input }) => {
+    const where = tasksWhere(input)
+    return listPage(
+      input,
+      (page) =>
+        prisma.task.findMany({
+          where,
+          include: {
+            deal: true,
+            project: true,
+            assignee: true,
+          },
+          orderBy: [{ status: "asc" }, { dueDate: "asc" }],
+          take: page.take,
+          skip: page.skip,
+        }),
+      () => prisma.task.count({ where }),
+    )
+  }),
+
+  /** CSV задач (W4): вся выборка за фильтрами, колонки совпадают с экраном. */
+  exportCsv: authedProcedure.input(tasksExportSchema.optional()).query(async ({ input }) => {
+    const where = tasksWhere(input)
+    const zone = input?.timeZone ?? "UTC"
+    const [tasks, total] = await Promise.all([
+      prisma.task.findMany({
+        where,
+        include: { deal: true, project: true },
+        orderBy: [{ status: "asc" }, { dueDate: "asc" }],
+        take: EXPORT_ROW_MAX,
+      }),
+      prisma.task.count({ where }),
+    ])
+    return buildExport({
+      filename: "tasks.csv",
+      header: ["Название", "Описание", "Статус", "Приоритет", "Срок", "Сделка", "Проект", "Создана"],
+      rows: tasks.map((task) => [
+        task.title,
+        task.description ?? "",
+        taskStatusLabels[task.status] ?? task.status,
+        priorityLabels[task.priority] ?? task.priority,
+        isoDateOnly(task.dueDate),
+        task.deal?.title ?? "",
+        task.project?.name ?? "",
+        // «Создана» — экранный день зрителя, а не гринвичский: иначе колонка
+        // расходится с той же датой в списке (дефект W2).
+        dayKeyInZone(task.createdAt, zone),
+      ]),
+      total,
     })
   }),
 

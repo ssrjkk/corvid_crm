@@ -20,6 +20,7 @@ import {
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
 const quickLinks = [
   { href: "/dashboard", label: "Дашборд", icon: LayoutDashboard },
@@ -62,10 +63,16 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
   const openerRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const { data: deals = [], isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery(undefined, { enabled: open })
-  const { data: contacts = [], isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery(undefined, { enabled: open })
-  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery(undefined, { enabled: open })
-  const { data: invoices = [], isError: invoicesFailed, refetch: refetchInvoices } = trpc.invoices.getAll.useQuery(undefined, { enabled: open })
+  // Палитра ищет по полной странице (W4): `LIST_PAGE_MAX` записей на тип — больше
+  // в одном выпадающем списке никто не пролистает, а тащить весь массив нельзя.
+  const { data: dealPage, isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery(PICKER_INPUT, { enabled: open })
+  const { data: contactPage, isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery(PICKER_INPUT, { enabled: open })
+  const { data: companyPage, isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery(PICKER_INPUT, { enabled: open })
+  const { data: invoicePage, isError: invoicesFailed, refetch: refetchInvoices } = trpc.invoices.getAll.useQuery(PICKER_INPUT, { enabled: open })
+  const deals = dealPage?.items ?? []
+  const contacts = contactPage?.items ?? []
+  const companies = companyPage?.items ?? []
+  const invoices = invoicePage?.items ?? []
   const searchFailed = dealsFailed || contactsFailed || companiesFailed || invoicesFailed
 
   const openPalette = useCallback(() => {

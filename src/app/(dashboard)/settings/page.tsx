@@ -24,6 +24,7 @@ import { businessPresets } from "@/lib/business-presets"
 import type { CustomEntityType, CustomFieldType } from "@/generated/prisma/client"
 import { usePermissions } from "@/lib/use-permissions"
 import { ConfirmDelete } from "@/components/confirm-delete"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
 export default function SettingsPage() {
   // Правка этапов воронки — adminProcedure на сервере, гейт в UI должен совпадать.
@@ -87,9 +88,11 @@ export default function SettingsPage() {
 
   // ===== Кастомные поля (V32/V33 «Универсальность») =====
   const [fieldEntityType, setFieldEntityType] = useState<CustomEntityType>("DEAL")
-  const { data: fields = [], isLoading: fieldsLoading, isError: fieldsFailed, refetch: refetchFields } = trpc.customFields.getAll.useQuery({
+  const { data: fieldPage, isLoading: fieldsLoading, isError: fieldsFailed, refetch: refetchFields } = trpc.customFields.getAll.useQuery({
     entityType: fieldEntityType,
+    ...PICKER_INPUT,
   })
+  const fields = fieldPage?.items ?? []
 
   const [newFieldName, setNewFieldName] = useState("")
   const [newFieldType, setNewFieldType] = useState<CustomFieldType>("TEXT")

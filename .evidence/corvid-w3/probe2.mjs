@@ -1,0 +1,12 @@
+import { chromium } from "@playwright/test"
+const b = await chromium.launch()
+const ctx = await b.newContext({ storageState: "e2e/.auth.json", baseURL: "http://127.0.0.1:3000" })
+const p = await ctx.newPage()
+p.on("console", (m) => { if (m.type() === "error") console.log("CONSOLE-ERR", m.text().slice(0, 200)) })
+p.on("requestfailed", (r) => console.log("FAILED", r.url().slice(0, 90), r.failure()?.errorText))
+p.on("response", (r) => { if (r.url().includes("/api/")) console.log("RES", r.status(), r.url().slice(0, 80)) })
+await p.goto("/leads")
+await p.waitForTimeout(12000)
+console.log("cards", await p.locator('[data-slot="card"]').count())
+console.log("text", (await p.locator("main").innerText()).slice(0, 200).replace(/\n/g, " | "))
+await b.close()

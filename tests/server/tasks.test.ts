@@ -46,9 +46,9 @@ describe("tasks.create + updateStatus", () => {
 describe("tasks.getAll", () => {
   it("возвращает задачи со сделками", async () => {
     const caller = makeCaller("VIEWER")
-    const list = await caller.tasks.getAll()
-    expect(list.length).toBeGreaterThan(0)
-    const withDeal = list.find((t) => t.dealId === dealId)
+    const page = await caller.tasks.getAll()
+    expect(page.items.length).toBeGreaterThan(0)
+    const withDeal = page.items.find((t) => t.dealId === dealId)
     expect(withDeal).toBeDefined()
   })
 })
@@ -140,10 +140,14 @@ describe("tasks.delete", () => {
     await expect(viewer.tasks.delete({ id: guarded.id })).rejects.toMatchObject({
       code: "FORBIDDEN",
     })
-    expect(await viewer.tasks.getAll().then((l) => l.some((t) => t.id === guarded.id))).toBe(true)
+    expect(
+      await viewer.tasks.getAll().then((page) => page.items.some((t) => t.id === guarded.id)),
+    ).toBe(true)
 
     const doomed = await admin.tasks.create({ title: "Удаляемая", dealId })
     await admin.tasks.delete({ id: doomed.id })
-    expect(await admin.tasks.getAll().then((l) => l.some((t) => t.id === doomed.id))).toBe(false)
+    expect(
+      await admin.tasks.getAll().then((page) => page.items.some((t) => t.id === doomed.id)),
+    ).toBe(false)
   })
 })

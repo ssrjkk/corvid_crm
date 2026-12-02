@@ -5,6 +5,7 @@ import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { dealStatusLabels, formatMoney, formatMonthLabel } from "../src/lib/labels"
 import { CSP_HEADER, SRI_ALGORITHM } from "../next.config"
+import { listAll, unwrap } from "./trpc-list"
 
 /**
  * Утверждения про покрытие SRI живут в двух README и в разных формулировках.
@@ -309,13 +310,11 @@ const LONG_SURNAME = "Оченьдлиннофамильная-Сверхдли�
 const LONG_EMAIL = "anna.maria@example-production-domain.test"
 
 async function sweepLongNames(request: APIRequestContext) {
-  const companies = (unwrap(await (await request.get("/api/trpc/companies.getAll")).json()) ??
-    []) as { id: string; name: string }[]
+  const companies = await listAll<{ id: string; name: string }>(request, "companies.getAll")
   for (const c of companies.filter((c) => c.name === LONG_COMPANY)) {
     await request.post("/api/trpc/companies.delete", { data: { json: { id: c.id } } })
   }
-  const contacts = (unwrap(await (await request.get("/api/trpc/contacts.getAll")).json()) ??
-    []) as { id: string; email: string | null }[]
+  const contacts = await listAll<{ id: string; email: string | null }>(request, "contacts.getAll")
   for (const c of contacts.filter((x) => x.email === LONG_EMAIL)) {
     await request.post("/api/trpc/contacts.delete", { data: { json: { id: c.id } } })
   }
@@ -393,15 +392,8 @@ test.describe("Мобильная оболочка (360px)", () => {
  */
 const W3_PREFIX = "E2E W3 задача"
 
-/** tRPC c superjson отвечает массивом пакетов: [{ result: { data: { json } } }]. */
-function unwrap(body: unknown): unknown {
-  const entry = Array.isArray(body) ? body[0] : body
-  return (entry as { result?: { data?: { json?: unknown } } })?.result?.data?.json
-}
-
 async function sweepW3(request: APIRequestContext) {
-  const res = await request.get("/api/trpc/tasks.getAll")
-  const tasks = (unwrap(await res.json()) ?? []) as { id: string; title: string }[]
+  const tasks = await listAll<{ id: string; title: string }>(request, "tasks.getAll")
   for (const t of tasks.filter((t) => t.title.startsWith(W3_PREFIX))) {
     await request.post("/api/trpc/tasks.delete", { data: { json: { id: t.id } } })
   }
@@ -513,8 +505,7 @@ test.describe("Фильтр «Создана с/по» (регресс W4)", () 
 const W5_PREFIX = "E2E W5 выручка"
 
 async function sweepW5(request: APIRequestContext) {
-  const res = await request.get("/api/trpc/deals.getAll")
-  const deals = (unwrap(await res.json()) ?? []) as { id: string; title: string }[]
+  const deals = await listAll<{ id: string; title: string }>(request, "deals.getAll")
   for (const deal of deals.filter((d) => d.title.startsWith(W5_PREFIX))) {
     await request.post("/api/trpc/deals.delete", { data: { json: { id: deal.id } } })
   }
@@ -615,11 +606,11 @@ test.describe("Заявки из verso на /leads (регресс #179)", () =>
     await expect(page.getByText("Статус заявки: Квалифицирована")).toBeVisible()
 
     // Идемпотентность прогона: вернуть NEW, попутно доказав, что мутация легла в базу.
-    const rows = (unwrap(await (await request.get("/api/trpc/leads.getAll")).json()) ?? []) as {
+    const rows = await listAll<{
       id: string
       name: string | null
       status: string
-    }[]
+    }>(request, "leads.getAll")
     const target = rows.find((r) => r.name === DEMO_LEAD)
     expect(target, "лид не найден через tRPC leads.getAll").toBeTruthy()
     expect(target!.status, "выбор с экрана не долетел до сервера").toBe("QUALIFIED")
@@ -650,7 +641,7 @@ type LeadRow = {
 }
 
 async function demoLead(request: APIRequestContext): Promise<LeadRow | undefined> {
-  const rows = (unwrap(await (await request.get("/api/trpc/leads.getAll")).json()) ?? []) as LeadRow[]
+  const rows = await listAll<LeadRow>(request, "leads.getAll")
   return rows.find((r) => r.name === DEMO_LEAD)
 }
 
@@ -716,9 +707,7 @@ test.describe("Конверсия заявки в контакт и сделку
     const converted = await demoLead(request)
     const again = await request.post("/api/trpc/leads.convert", { data: { json: { id: converted!.id } } })
     expect(again.status(), await again.text()).toBe(409)
-    const deals = (unwrap(await (await request.get("/api/trpc/deals.getAll")).json()) ?? []) as {
-      title: string
-    }[]
+    const deals = await listAll<{ title: string }>(request, "deals.getAll")
     expect(deals.filter((d) => d.title === "Заявка: Ирина Соколова")).toHaveLength(1)
 
     // Закрытие круга: записи удалены, лид снова NEW и без связей — следующий
@@ -728,10 +717,10 @@ test.describe("Конверсия заявки в контакт и сделку
     expect(restored?.status).toBe("NEW")
     expect(restored?.deal, "deals.delete не отцепил сделку от заявки").toBeNull()
     expect(restored?.contact, "contacts.delete не отцепил контакт от заявки").toBeNull()
-    const contacts = (unwrap(await (await request.get("/api/trpc/contacts.getAll")).json()) ?? []) as {
+    const contacts = await listAll<{
       firstName: string
       lastName: string | null
-    }[]
+    }>(request, "contacts.getAll")
     expect(contacts.filter((c) => c.firstName === "Ирина" && c.lastName === "Соколова")).toHaveLength(0)
   })
 })
@@ -767,8 +756,7 @@ async function sweepP180(request: APIRequestContext) {
     ["companies", "name"],
     ["contacts", "firstName"],
   ] as const) {
-    const rows = (unwrap(await (await request.get(`/api/trpc/${proc}.getAll`)).json()) ??
-      []) as Record<string, string | null>[]
+    const rows = await listAll<Record<string, string | null>>(request, `${proc}.getAll`)
     for (const row of rows.filter((r) => String(r[field] ?? "").startsWith(P180))) {
       await request.post(`/api/trpc/${proc}.delete`, { data: { json: { id: row.id } } })
     }
@@ -888,8 +876,7 @@ async function sweepP169(request: APIRequestContext) {
     ["companies", "name"],
     ["contacts", "firstName"],
   ] as const) {
-    const rows = (unwrap(await (await request.get(`/api/trpc/${proc}.getAll`)).json()) ??
-      []) as Record<string, string | null>[]
+    const rows = await listAll<Record<string, string | null>>(request, `${proc}.getAll`)
     for (const row of rows.filter((r) => String(r[field] ?? "").startsWith(P169))) {
       await request.post(`/api/trpc/${proc}.delete`, { data: { json: { id: row.id } } })
     }
@@ -927,8 +914,11 @@ test.describe("Статус против этапа и mono для адресо�
 
     // Название этапа берётся из ответа сервера, а не из головы: deals.create
     // подставляет первый этап воронки, и в другой базе он может называться иначе.
-    const dealRow = ((unwrap(await (await request.get("/api/trpc/deals.getAll")).json()) ??
-      []) as { id: string; stage?: { name: string } | null }[]).find((r) => r.id === dealId)
+    const dealRows = await listAll<{ id: string; stage?: { name: string } | null }>(
+      request,
+      "deals.getAll",
+    )
+    const dealRow = dealRows.find((r) => r.id === dealId)
     const stageName = dealRow?.stage?.name
     expect(stageName, "у созданной сделки нет этапа — гейт мерил бы один пилль").toBeTruthy()
     const statusLabel = dealStatusLabels.OPEN
@@ -1048,8 +1038,7 @@ async function sweepP168(request: APIRequestContext) {
     ["deals", "title"],
     ["companies", "name"],
   ] as const) {
-    const rows = (unwrap(await (await request.get(`/api/trpc/${proc}.getAll`)).json()) ??
-      []) as Record<string, string | null>[]
+    const rows = await listAll<Record<string, string | null>>(request, `${proc}.getAll`)
     for (const row of rows.filter((r) => String(r[field] ?? "").startsWith(P168))) {
       await request.post(`/api/trpc/${proc}.delete`, { data: { json: { id: row.id } } })
     }
@@ -1270,9 +1259,8 @@ async function createW3<T = Record<string, unknown>>(
 }
 
 async function sweepWave3(request: APIRequestContext) {
-  const invoices = (unwrap(await (await request.get("/api/trpc/invoices.getAll")).json()) ??
-    []) as { id: string; items?: { name: string }[] }[]
-  for (const inv of invoices.filter((i) => i.items?.some((it) => it.name.startsWith(W3)))) {
+  const invoices = await listAll<{ id: string; note: string | null }>(request, "invoices.getAll")
+  for (const inv of invoices.filter((i) => String(i.note ?? "").startsWith(W3))) {
     await request.post("/api/trpc/invoices.delete", { data: { json: { id: inv.id } } })
   }
   for (const [proc, field] of [
@@ -1282,8 +1270,7 @@ async function sweepWave3(request: APIRequestContext) {
     ["contacts", "firstName"],
     ["companies", "name"],
   ] as const) {
-    const rows = (unwrap(await (await request.get(`/api/trpc/${proc}.getAll`)).json()) ??
-      []) as Record<string, string | null>[]
+    const rows = await listAll<Record<string, string | null>>(request, `${proc}.getAll`)
     for (const row of rows.filter((r) => String(r[field] ?? "").startsWith(W3))) {
       await request.post(`/api/trpc/${proc}.delete`, { data: { json: { id: row.id } } })
     }
@@ -1374,9 +1361,12 @@ test.describe("Детальные маршруты показывают данн
       dealId: deal.id,
       description: `${W3} описание этапа`,
     })
+    // `note` — метка для свипа: список счетов больше не везёт позиции (W4),
+    // поэтому маркер живёт на самом счёте, а не в его строках.
     const invoice = await createW3<{ id: string; number: string }>(request, "invoices.create", {
       companyId: company.id,
       dealId: deal.id,
+      note: `${W3} оплата по этапам`,
       items: [{ name: `${W3} Работы`, qty: 2, price: 123450 }],
     })
 

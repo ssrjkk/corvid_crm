@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import { trpc } from "@/lib/trpc/client"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
@@ -16,9 +16,10 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/status-badge"
 import { QueryError } from "@/components/query-error"
-import { downloadCsv } from "@/lib/csv"
-import { dayInRange, dealStatusLabels, formatMoney, isoLocalDay } from "@/lib/labels"
-import { roundMoney } from "@/lib/money"
+import { ListPagination } from "@/components/list-pagination"
+import { saveCsvText } from "@/lib/csv"
+import { formatMoney, localDayBounds } from "@/lib/labels"
+import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT } from "@/lib/list-limits"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
 
@@ -33,12 +34,30 @@ export default function DealsPage() {
   const [dateTo, setDateTo] = useState("")
   const [amountFrom, setAmountFrom] = useState("")
   const [amountTo, setAmountTo] = useState("")
-  
+  const [skip, setSkip] = useState(0)
+
   const utils = trpc.useUtils()
-  const { data: deals, isLoading, isError, refetch } = trpc.deals.getAll.useQuery()
+  // Фильтры уезжают на сервер (W4): `deals` — одна страница, а не весь массив,
+  // поэтому `useMemo`-фильтрация осталась бы правдой только про первые 50 строк.
+  // Смена любого фильтра сбрасывает страницу: иначе «вторая страница» относится
+  // к выбору, которого на экране уже нет.
+  const dayBounds = localDayBounds(dateFrom, dateTo)
+  const listInput = {
+    take: LIST_PAGE_DEFAULT,
+    skip,
+    ...(statusFilter === "ALL" ? {} : { status: statusFilter as "OPEN" | "WON" | "LOST" }),
+    ...dayBounds,
+    ...(amountFrom ? { amountGte: Number(amountFrom) } : {}),
+    ...(amountTo ? { amountLte: Number(amountTo) } : {}),
+  }
+  const { data, isLoading, isError, refetch } = trpc.deals.getAll.useQuery(listInput)
+  const deals = data?.items ?? []
+  const total = data?.total ?? 0
   const createDeal = trpc.deals.create.useMutation({
     onSuccess: () => {
       utils.deals.getAll.invalidate()
+      // Новая сделка — на первой странице; с третьей её не видно.
+      setSkip(0)
       setOpen(false)
       setTitle("")
       setValue("")
@@ -73,17 +92,6 @@ export default function DealsPage() {
 
   // Бейдж статуса — единый <StatusBadge kind="deal"> (семантика в @/lib/labels.ts).
 
-  const filteredDeals = useMemo(() => {
-    return deals?.filter((deal) => {
-      if (statusFilter !== "ALL" && deal.status !== statusFilter) return false
-      if (!dayInRange(isoLocalDay(deal.createdAt), dateFrom, dateTo)) return false
-      const amount = Number(deal.value || 0)
-      if (amountFrom && amount < Number(amountFrom)) return false
-      if (amountTo && amount > Number(amountTo)) return false
-      return true
-    })
-  }, [deals, statusFilter, dateFrom, dateTo, amountFrom, amountTo])
-
   const activeFilterCount = [
     statusFilter !== "ALL",
     Boolean(dateFrom),
@@ -98,27 +106,34 @@ export default function DealsPage() {
     setDateTo("")
     setAmountFrom("")
     setAmountTo("")
+    setSkip(0)
   }
 
-  const exportCsv = () => {
+  // Выгрузку строит сервер: на экране только страница, а в файле обязаны быть все
+  // подходящие строки. `truncated` показывается прямо в тосте — молча отдать
+  // 2000 строк из 10 000 за «весь экспорт» значит соврать в файле.
+  const exportCsv = async () => {
     if (isLoading || isError) {
       toast.error("Сделки не загрузились — экспортировать нечего")
       return
     }
-    downloadCsv("deals.csv", [
-      ["Название", "Сумма", "Валюта", "Статус", "Этап", "Компания", "Контакт", "Создана"],
-      ...(filteredDeals ?? []).map((deal) => [
-        deal.title,
-        roundMoney(Number(deal.value || 0)),
-        deal.currency,
-        dealStatusLabels[deal.status] ?? deal.status,
-        deal.stage?.name ?? "",
-        deal.company?.name ?? "",
-        deal.contact ? `${deal.contact.firstName} ${deal.contact.lastName ?? ""}`.trim() : "",
-        isoLocalDay(deal.createdAt),
-      ]),
-    ])
-    toast.success("CSV экспортирован")
+    try {
+      const file = await utils.deals.exportCsv.fetch({
+        ...(statusFilter === "ALL" ? {} : { status: statusFilter as "OPEN" | "WON" | "LOST" }),
+        ...dayBounds,
+        ...(amountFrom ? { amountGte: Number(amountFrom) } : {}),
+        ...(amountTo ? { amountLte: Number(amountTo) } : {}),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
+      saveCsvText(file.filename, file.csv)
+      toast.success(
+        file.truncated
+          ? `Выгружено ${file.rowCount} из ${file.total} строк — потолок выгрузки ${EXPORT_ROW_MAX}`
+          : `CSV экспортирован: ${file.rowCount} строк`,
+      )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось выгрузить CSV")
+    }
   }
 
   return (
@@ -138,7 +153,10 @@ export default function DealsPage() {
               <Label htmlFor="deals-status-filter">Статус</Label>
               <Select
                 value={statusFilter}
-                onValueChange={(next: string) => setStatusFilter(next)}
+                onValueChange={(next: string) => {
+                  setStatusFilter(next)
+                  setSkip(0)
+                }}
                 items={{
                   ALL: "Все статусы",
                   OPEN: "Открыта",
@@ -164,7 +182,10 @@ export default function DealsPage() {
                   id="deals-date-from"
                   type="date"
                   value={dateFrom}
-                  onChange={(event) => setDateFrom(event.target.value)}
+                  onChange={(event) => {
+                    setDateFrom(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
               <div className="grid gap-2">
@@ -173,7 +194,10 @@ export default function DealsPage() {
                   id="deals-date-to"
                   type="date"
                   value={dateTo}
-                  onChange={(event) => setDateTo(event.target.value)}
+                  onChange={(event) => {
+                    setDateTo(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
             </div>
@@ -185,7 +209,10 @@ export default function DealsPage() {
                   type="number"
                   min="0"
                   value={amountFrom}
-                  onChange={(event) => setAmountFrom(event.target.value)}
+                  onChange={(event) => {
+                    setAmountFrom(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
               <div className="grid gap-2">
@@ -195,7 +222,10 @@ export default function DealsPage() {
                   type="number"
                   min="0"
                   value={amountTo}
-                  onChange={(event) => setAmountTo(event.target.value)}
+                  onChange={(event) => {
+                    setAmountTo(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
             </div>
@@ -241,7 +271,7 @@ export default function DealsPage() {
         <QueryError subject="сделки" onRetry={refetch} />
       ) : (
         <>
-          {filteredDeals?.length === 0 && (
+          {deals.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {activeFilterCount > 0
                 ? "Нет сделок по выбранным фильтрам"
@@ -249,7 +279,7 @@ export default function DealsPage() {
             </p>
           )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredDeals?.map((deal) => (
+            {deals.map((deal) => (
             <Card key={deal.id} className="min-w-0 transition-colors hover:border-primary/40">
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -302,6 +332,7 @@ export default function DealsPage() {
             </Card>
           ))}
           </div>
+          <ListPagination label="сделок" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
         </>
       )}
     </div>

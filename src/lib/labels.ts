@@ -95,7 +95,7 @@ export function isoDateOnly(value?: Date | string | null) {
 
 /**
  * Метка времени (createdAt/updatedAt) для CSV: тот же календарный день, что
- * пользователь видит на экране. UTC-сре́з даты режет день по Гринвичу, и записи,
+ * пользователь видит на экране. UTC-срез даты режет день по Гринвичу, и записи,
  * созданные с полуночи до ~03:00 по Москве, уезжают в «вчера».
  */
 export function isoLocalDay(value?: Date | string | null) {
@@ -119,6 +119,33 @@ export function dayInRange(day: string, from = "", to = "") {
   if (from && day < from) return false
   if (to && day > to) return false
   return true
+}
+
+/**
+ * Те же сутки, что фильтрует `dayInRange`, но в виде границ-мгновений для
+ * серверного `where` (W4). Фильтрация переехала на сервер, а сервер не знает,
+ * в каком поясе сидит браузер: клиент сам переводит свои «ГГГГ-ММ-ДД» в
+ * абсолютные границы, и сервер сравнивает мгновенные значения. Формат
+ * «ГГГГ-ММ-ДДT00:00:00» без смещения парсится как локальное время (в отличие от
+ * date-only формы «ГГГГ-ММ-ДД», которую спецификация кладёт на UTC) — на этом держится
+ * эквивалентность с прежним клиентским фильтром. Верхняя граница — локальная
+ * полночь следующих суток и в окне она ИСКЛЮЧЕНА (`createdLt`, а не `createdLte`):
+ * запись ровно в 00:00:00.000 принадлежит уже новым суткам, и инклюзивная
+ * граница вернула бы её в «вчера». Дата берётся сложением дня в локальном
+ * поясе, а не `+86400000 мс`: в переходах через летнее время сутки длятся 23
+ * или 25 часов.
+ */
+export function localDayBounds(from = "", to = ""): {
+  createdGte?: string
+  createdLt?: string
+} {
+  const bounds: { createdGte?: string; createdLt?: string } = {}
+  if (from) bounds.createdGte = new Date(`${from}T00:00:00`).toISOString()
+  if (to) {
+    const [year, month, day] = to.split("-").map(Number)
+    bounds.createdLt = new Date(year, month - 1, day + 1).toISOString()
+  }
+  return bounds
 }
 
 /**
@@ -150,6 +177,38 @@ export function monthKeyInZone(value: Date | string, timeZone = "UTC") {
 }
 
 const MONTH_KEY = /^(\d{4})-(\d{2})$/
+
+/**
+ * Календарный день мгновенного значения В ПОЯСРЕ ЗРИТЕЛЯ: «ГГГГ-ММ-ДД».
+ *
+ * Нужен серверной CSV-выгрузке (W4): строки считает сервер, а колонка «Создана»
+ * обязана совпасть с числом на карточке, иначе выгрузка снова разойдётся с
+ * экраном на сутки — ровно тот дефект, который закрывал W2. `isoLocalDay` для
+ * этого не годится: он берёт пояс процесса, а у сервера он не зритель.
+ * Потолок кэша форматов — как у `monthKeyInZone`: название пояса приходит из
+ * запроса, и произвольные строки не должны разращать память процесса.
+ */
+const dayFormatters = new Map<string, Intl.DateTimeFormat>()
+
+export function dayKeyInZone(value?: Date | string | null, timeZone = "UTC") {
+  if (!value) return ""
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  let format = dayFormatters.get(timeZone)
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone })
+    if (dayFormatters.size > 64) dayFormatters.clear()
+    dayFormatters.set(timeZone, format)
+  }
+  // en-CA печатает «ГГГГ-ММ-ДД»; через formatToParts — потому что в некоторых
+  // сборках ICU порядок частей всё же отличается, а порядок обязан быть каноничным.
+  const parts = format.formatToParts(date)
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? ""
+  const day = pick("day").padStart(2, "0")
+  const month = pick("month").padStart(2, "0")
+  return `${pick("year")}-${month}-${day}`
+}
+
 
 function monthIndex(key: string) {
   const parts = MONTH_KEY.exec(key)

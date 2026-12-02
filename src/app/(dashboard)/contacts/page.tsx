@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
@@ -14,8 +14,10 @@ import { FilterSheet } from "@/components/filter-sheet"
 import { Plus, Mail, Phone, Download, Trash2 } from "lucide-react"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { toast } from "sonner"
-import { downloadCsv } from "@/lib/csv"
-import { dayInRange, isoLocalDay } from "@/lib/labels"
+import { saveCsvText } from "@/lib/csv"
+import { localDayBounds } from "@/lib/labels"
+import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT, PICKER_INPUT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
 import { ImportCsvButton } from "@/components/import-csv-button"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
@@ -31,13 +33,29 @@ export default function ContactsPage() {
   const [companyFilter, setCompanyFilter] = useState("ALL")
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
-  
+  const [skip, setSkip] = useState(0)
+
   const utils = trpc.useUtils()
-  const { data: contacts, isLoading, isError, refetch } = trpc.contacts.getAll.useQuery()
-  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
+  // Фильтры уходят на сервер (W4): страница отдаёт не весь массив, поэтому
+  // прежний `useMemo` на странице резал бы то, чего на экран никогда не приходило.
+  const dayBounds = localDayBounds(dateFrom, dateTo)
+  const listInput = {
+    take: LIST_PAGE_DEFAULT,
+    skip,
+    ...(companyFilter === "ALL" ? {} : { companyId: companyFilter }),
+    ...dayBounds,
+  }
+  const { data, isLoading, isError, refetch } = trpc.contacts.getAll.useQuery(listInput)
+  const contacts = data?.items ?? []
+  const total = data?.total ?? 0
+  const { data: companyPage, isError: companiesFailed, refetch: refetchCompanies } =
+    trpc.companies.getAll.useQuery(PICKER_INPUT)
+  const companies = companyPage?.items ?? []
   const createContact = trpc.contacts.create.useMutation({
     onSuccess: () => {
       utils.contacts.getAll.invalidate()
+      // Новый контакт — на первой странице; с третьей его не видно.
+      setSkip(0)
       setOpen(false)
       setFirstName("")
       setLastName("")
@@ -73,14 +91,6 @@ export default function ContactsPage() {
     },
   })
 
-  const filteredContacts = useMemo(() => {
-    return contacts?.filter((contact) => {
-      if (companyFilter !== "ALL" && contact.companyId !== companyFilter) return false
-      if (!dayInRange(isoLocalDay(contact.createdAt), dateFrom, dateTo)) return false
-      return true
-    })
-  }, [contacts, companyFilter, dateFrom, dateTo])
-
   const activeFilterCount = [
     companyFilter !== "ALL",
     Boolean(dateFrom),
@@ -91,22 +101,27 @@ export default function ContactsPage() {
     setCompanyFilter("ALL")
     setDateFrom("")
     setDateTo("")
+    setSkip(0)
   }
 
-  const exportCsv = () => {
-    downloadCsv("contacts.csv", [
-      ["Имя", "Фамилия", "Email", "Телефон", "Должность", "Компания", "Добавлен"],
-      ...(filteredContacts ?? []).map((contact) => [
-        contact.firstName,
-        contact.lastName ?? "",
-        contact.email ?? "",
-        contact.phone ?? "",
-        contact.position ?? "",
-        contact.company?.name ?? "",
-        isoLocalDay(contact.createdAt),
-      ]),
-    ])
-    toast.success("CSV экспортирован")
+  // Выгрузку строит сервер (W4): строки за фильтрами, а не только экран, и
+  // колонки кастомных полей двумя запросами на всю выборку.
+  const exportCsv = async () => {
+    try {
+      const file = await utils.contacts.exportCsv.fetch({
+        ...(companyFilter === "ALL" ? {} : { companyId: companyFilter }),
+        ...dayBounds,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
+      saveCsvText(file.filename, file.csv)
+      toast.success(
+        file.truncated
+          ? `Выгружено ${file.rowCount} из ${file.total} строк — потолок выгрузки ${EXPORT_ROW_MAX}`
+          : `CSV экспортирован: ${file.rowCount} строк`,
+      )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось выгрузить CSV")
+    }
   }
 
   return (
@@ -138,7 +153,10 @@ export default function ContactsPage() {
               <Label htmlFor="contacts-company-filter">Компания</Label>
               <Select
                 value={companyFilter}
-                onValueChange={(next: string) => setCompanyFilter(next)}
+                onValueChange={(next: string) => {
+                  setCompanyFilter(next)
+                  setSkip(0)
+                }}
                 items={{
                   ALL: "Все компании",
                   ...Object.fromEntries(companies.map((company) => [company.id, company.name])),
@@ -171,7 +189,10 @@ export default function ContactsPage() {
                   id="contacts-date-from"
                   type="date"
                   value={dateFrom}
-                  onChange={(event) => setDateFrom(event.target.value)}
+                  onChange={(event) => {
+                    setDateFrom(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
               <div className="grid gap-2">
@@ -180,7 +201,10 @@ export default function ContactsPage() {
                   id="contacts-date-to"
                   type="date"
                   value={dateTo}
-                  onChange={(event) => setDateTo(event.target.value)}
+                  onChange={(event) => {
+                    setDateTo(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
             </div>
@@ -234,7 +258,7 @@ export default function ContactsPage() {
         <QueryError subject="контакты" onRetry={refetch} />
       ) : (
         <>
-          {filteredContacts?.length === 0 && (
+          {contacts.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {activeFilterCount > 0
                 ? "Нет контактов по выбранным фильтрам"
@@ -242,7 +266,7 @@ export default function ContactsPage() {
             </p>
           )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredContacts?.map((contact) => {
+            {contacts.map((contact) => {
               const displayName = [contact.firstName, contact.lastName].filter(Boolean).join(" ")
               return (
             <Card key={contact.id} className="min-w-0">
@@ -293,6 +317,7 @@ export default function ContactsPage() {
               )
             })}
           </div>
+          <ListPagination label="контактов" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
         </>
       )}
     </div>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
@@ -14,8 +14,10 @@ import { Plus, Building2, Mail, Phone, Download, Trash2 } from "lucide-react"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
-import { downloadCsv } from "@/lib/csv"
-import { dayInRange, isoLocalDay } from "@/lib/labels"
+import { saveCsvText } from "@/lib/csv"
+import { localDayBounds } from "@/lib/labels"
+import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
 import { ImportCsvButton } from "@/components/import-csv-button"
 import { WebsiteLink } from "@/components/website-link"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
@@ -31,12 +33,26 @@ export default function CompaniesPage() {
   const [search, setSearch] = useState("")
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
-  
+  const [skip, setSkip] = useState(0)
+
   const utils = trpc.useUtils()
-  const { data: companies, isLoading, isError, refetch } = trpc.companies.getAll.useQuery()
+  // Фильтры ищут на сервере (W4): страница отдаёт не весь массив, и прежний
+  // `useMemo` на странице резал бы то, чего на экран никогда не приходило.
+  const dayBounds = localDayBounds(dateFrom, dateTo)
+  const listInput = {
+    take: LIST_PAGE_DEFAULT,
+    skip,
+    ...(search.trim() ? { search } : {}),
+    ...dayBounds,
+  }
+  const { data, isLoading, isError, refetch } = trpc.companies.getAll.useQuery(listInput)
+  const companies = data?.items ?? []
+  const total = data?.total ?? 0
   const createCompany = trpc.companies.create.useMutation({
     onSuccess: () => {
       utils.companies.getAll.invalidate()
+      // Новая компания — на первой странице; с третьей её не видно.
+      setSkip(0)
       setOpen(false)
       setName("")
       setEmail("")
@@ -72,45 +88,33 @@ export default function CompaniesPage() {
     },
   })
 
-  const filteredCompanies = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    return companies?.filter((company) => {
-      if (
-        query &&
-        !company.name.toLowerCase().includes(query) &&
-        !(company.email ?? "").toLowerCase().includes(query)
-      ) {
-        return false
-      }
-      if (!dayInRange(isoLocalDay(company.createdAt), dateFrom, dateTo)) return false
-      return true
-    })
-  }, [companies, search, dateFrom, dateTo])
-
   const activeFilterCount = [Boolean(search), Boolean(dateFrom), Boolean(dateTo)].filter(Boolean).length
 
   const resetFilters = () => {
     setSearch("")
     setDateFrom("")
     setDateTo("")
+    setSkip(0)
   }
 
-  const exportCsv = () => {
-    const rows = filteredCompanies ?? []
-    downloadCsv("companies.csv", [
-      ["Название", "Email", "Телефон", "Сайт", "Адрес", "Контактов", "Сделок", "Добавлена"],
-      ...rows.map((company) => [
-        company.name,
-        company.email ?? "",
-        company.phone ?? "",
-        company.website ?? "",
-        company.address ?? "",
-        company._count?.contacts ?? 0,
-        company._count?.deals ?? 0,
-        isoLocalDay(company.createdAt),
-      ]),
-    ])
-    toast.success("CSV экспортирован")
+  // Выгрузку строит сервер (W4): строки за фильтрами, а не только экран, и
+  // колонки кастомных полей двумя запросами на всю выборку.
+  const exportCsv = async () => {
+    try {
+      const file = await utils.companies.exportCsv.fetch({
+        ...(search.trim() ? { search } : {}),
+        ...dayBounds,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
+      saveCsvText(file.filename, file.csv)
+      toast.success(
+        file.truncated
+          ? `Выгружено ${file.rowCount} из ${file.total} строк — потолок выгрузки ${EXPORT_ROW_MAX}`
+          : `CSV экспортирован: ${file.rowCount} строк`,
+      )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось выгрузить CSV")
+    }
   }
 
   return (
@@ -144,7 +148,10 @@ export default function CompaniesPage() {
                 id="companies-search"
                 placeholder="Название или email"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  setSkip(0)
+                }}
               />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -154,7 +161,10 @@ export default function CompaniesPage() {
                   id="companies-date-from"
                   type="date"
                   value={dateFrom}
-                  onChange={(event) => setDateFrom(event.target.value)}
+                  onChange={(event) => {
+                    setDateFrom(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
               <div className="grid gap-2">
@@ -163,7 +173,10 @@ export default function CompaniesPage() {
                   id="companies-date-to"
                   type="date"
                   value={dateTo}
-                  onChange={(event) => setDateTo(event.target.value)}
+                  onChange={(event) => {
+                    setDateTo(event.target.value)
+                    setSkip(0)
+                  }}
                 />
               </div>
             </div>
@@ -217,7 +230,7 @@ export default function CompaniesPage() {
         <QueryError subject="компании" onRetry={refetch} />
       ) : (
         <>
-          {filteredCompanies?.length === 0 && (
+          {companies.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {activeFilterCount > 0
                 ? "Нет компаний по выбранным фильтрам"
@@ -225,7 +238,7 @@ export default function CompaniesPage() {
             </p>
           )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredCompanies?.map((company) => (
+            {companies.map((company) => (
             <Card key={company.id} className="min-w-0 transition-colors hover:border-primary/40">
               <CardHeader className="min-w-0">
                 <RecordCardTitle
@@ -270,6 +283,7 @@ export default function CompaniesPage() {
             </Card>
           ))}
           </div>
+          <ListPagination label="компаний" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
         </>
       )}
     </div>

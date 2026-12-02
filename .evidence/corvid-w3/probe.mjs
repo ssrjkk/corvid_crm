@@ -1,0 +1,11 @@
+import { chromium } from "@playwright/test"
+const b = await chromium.launch()
+const ctx = await b.newContext({ storageState: "e2e/.auth.json", baseURL: "http://127.0.0.1:3000" })
+const p = await ctx.newPage()
+const res = await p.goto("/leads")
+console.log("status", res?.status(), "url", p.url())
+await p.waitForTimeout(4000)
+console.log("cards", await p.locator('[data-slot="card"]').count())
+console.log("h1", JSON.stringify(await p.locator("h1").first().textContent()))
+console.log("body snippet", (await p.locator("body").innerText()).slice(0, 260).replace(/\n/g, " | "))
+await b.close()

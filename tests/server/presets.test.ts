@@ -1,4 +1,4 @@
-﻿import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { businessPresets } from "@/lib/business-presets"
 import { makeCaller, resetDb } from "../helpers"

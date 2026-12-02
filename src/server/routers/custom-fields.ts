@@ -3,7 +3,8 @@ import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { requiredText } from "../validation"
-import { LIMITS } from "../validation"
+import { LIMITS, listPageSchema } from "../validation"
+import { listPage } from "../list-query"
 import { isUniqueViolation } from "../invoice-number"
 
 /**
@@ -32,12 +33,20 @@ function friendlyCreateError(error: unknown): never {
 
 export const customFieldsRouter = router({
   getAll: authedProcedure
-    .input(z.object({ entityType: entityTypeSchema.optional() }))
+    .input(listPageSchema.extend({ entityType: entityTypeSchema.optional() }).optional())
     .query(async ({ input }) => {
-      return prisma.customField.findMany({
-        where: input.entityType ? { entityType: input.entityType } : undefined,
-        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-      })
+      const where = input?.entityType ? { entityType: input.entityType } : undefined
+      return listPage(
+        input,
+        (page) =>
+          prisma.customField.findMany({
+            where,
+            orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+            take: page.take,
+            skip: page.skip,
+          }),
+        () => prisma.customField.count({ where }),
+      )
     }),
 
   create: adminProcedure

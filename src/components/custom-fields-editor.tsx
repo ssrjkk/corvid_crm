@@ -13,8 +13,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { fieldOptions } from "@/lib/custom-fields"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
-type FieldDef = RouterOutputs["customFields"]["getAll"][number]
+type FieldDef = RouterOutputs["customFields"]["getAll"]["items"][number]
 
 /** Значения кастомных полей: fieldId → сырая строка ввода. */
 export type CustomFieldValues = Record<string, string>
@@ -34,7 +35,11 @@ export function CustomFieldsEditor({
   values: CustomFieldValues
   onChange: (values: CustomFieldValues) => void
 }) {
-  const { data: fields = [], isError, refetch } = trpc.customFields.getAll.useQuery({ entityType })
+  const { data: fieldPage, isError, refetch } = trpc.customFields.getAll.useQuery({
+    entityType,
+    ...PICKER_INPUT,
+  })
+  const fields = fieldPage?.items ?? []
   // Без этого сбой запроса превращал блок в «полей нет»: форма молча сохранялась
   // без кастомных значений, и пользователь терял данные (W1).
   if (isError) {
