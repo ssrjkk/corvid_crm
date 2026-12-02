@@ -94,11 +94,11 @@ describe("projects", () => {
     ).rejects.toBeDefined()
   })
 
-  it("updateStatus меняет статус проекта", async () => {
+  it("update меняет статус проекта", async () => {
     const admin = makeCaller("ADMIN")
     const deal2 = await admin.deals.create({ title: "Сделка проекта 2" })
     const project = await admin.projects.create({ name: "Проект 2", dealId: deal2.id })
-    const updated = await admin.projects.updateStatus({
+    const updated = await admin.projects.update({
       id: project.id,
       status: "IN_PROGRESS",
     })

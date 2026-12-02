@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { FilterSheet } from "@/components/filter-sheet"
-import { Plus, Building2, Mail, Phone, Download } from "lucide-react"
+import { Plus, Building2, Mail, Phone, Download, Trash2 } from "lucide-react"
+import { ConfirmDelete } from "@/components/confirm-delete"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
 import { downloadCsv } from "@/lib/csv"
@@ -20,7 +21,7 @@ import { WebsiteLink } from "@/components/website-link"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
 
 export default function CompaniesPage() {
-  const { canWrite } = usePermissions()
+  const { canWrite, canDelete } = usePermissions()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
@@ -59,6 +60,17 @@ export default function CompaniesPage() {
       fields: collectCustomFields(customValues),
     })
   }
+
+  const deleteCompany = trpc.companies.delete.useMutation({
+    onSuccess: () => {
+      utils.companies.getAll.invalidate()
+      utils.contacts.getAll.invalidate()
+      toast.success("Компания удалена")
+    },
+    onError: (err) => {
+      toast.error(err.message)
+    },
+  })
 
   const filteredCompanies = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -241,6 +253,19 @@ export default function CompaniesPage() {
                 <div className="break-words pt-2 text-xs text-muted-foreground">
                   Контактов: {company._count?.contacts || 0} • Сделок: {company._count?.deals || 0}
                 </div>
+                {canDelete && (
+                  <ConfirmDelete
+                    subject="компанию"
+                    name={company.name}
+                    ariaLabel={`Удалить компанию ${company.name}`}
+                    detail="Контакты, сделки и активности потеряют привязку к компании, её кастомные поля будут удалены."
+                    onConfirm={() => deleteCompany.mutate({ id: company.id })}
+                    isPending={deleteCompany.isPending}
+                  >
+                    <Trash2 className="mr-1 h-3 w-3" />
+                    Удалить
+                  </ConfirmDelete>
+                )}
               </CardContent>
             </Card>
           ))}

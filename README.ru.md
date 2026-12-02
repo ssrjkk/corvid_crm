@@ -80,11 +80,11 @@ npm run db:seed-demo # демо-аккаунты (test@corvid.dev / viewer@corvi
 без CI — ожидается уже запущенный `npm run start`. Демо-аккаунты: `npm run db:seed-demo`
 сеет ОБА аккаунта идемпотентно (админ test@corvid.dev и зритель viewer@corvid.dev) — оба `Test12345!`.
 
-## Качество: 410 vitest + 55 e2e, всё зелёное
+## Качество: 416 vitest + 61 e2e, всё зелёное
 
-- **Vitest:** 50 файлов / 410 тестов
-- **tRPC:** 13 роутеров / 56 процедур
-- **Playwright:** 9 файлов (7 специй + 2 setup) / 55 тестов
+- **Vitest:** 50 файлов / 416 тестов
+- **tRPC:** 13 роутеров / 54 процедур
+- **Playwright:** 9 файлов (7 специй + 2 setup) / 61 тест
 
 Строки выше — под гейтом `tests/unit/docs-counters.test.ts` (он же сверяет
 счётчики и список e2e-проектов в `.agents/skills/corvid-design/SKILL.md`, числа прав
@@ -113,7 +113,7 @@ npm run lint    # ESLint: 0 ошибок, 0 варнингов
 npx tsc --noEmit # TypeScript: 0 ошибок
 npm audit       # 0 high/critical (этот же гейт стоит в CI)
 npm run build   # Next.js 16 production-сборка: prerender ловит то, что dev прощает
-npm run e2e     # Playwright (55, включая 9 тестов a11y-проекта): setup-логины (админ + VIEWER), лендинг, OG-мета и robots.txt, 307-защита, неверный пароль→тост, security-заголовки и CSP, счета, печать, кастомные поля (полный круг), read-only матрица VIEWER, состояния ошибок запросов, мобильное меню (360px), подтверждения разрушительных действий, подписи всех видимых select в живом DOM, ⌘K-палитра (возврат фокуса на открывший элемент, Ctrl+K на русской раскладке, live-объявление числа результатов и правдивый текст при сбое данных), неделимый заголовок карточки остаётся в своей колонке (#180/#169), на 390px содержательная ссылка не режется многоточием без title и не ниже 44px, а страница не уходит в горизонтальный скролл (#168), статус и этап на карточке различимы, а адреса набраны моноширинным (#169), заявки из verso видны на /leads и статус меняется с экрана (#179)
+npm run e2e     # Playwright (61, включая 9 тестов a11y-проекта): setup-логины (админ + VIEWER), лендинг, OG-мета и robots.txt, 307-защита, неверный пароль→тост, security-заголовки и CSP, счета, печать, кастомные поля (полный круг), read-only матрица VIEWER, состояния ошибок запросов, мобильное меню (360px), подтверждения разрушительных действий и полный круг create→правка→удаление для компаний, контактов, проектов, активностей и задач, подписи всех видимых select в живом DOM, ⌘K-палитра (возврат фокуса на открывший элемент, Ctrl+K на русской раскладке, live-объявление числа результатов и правдивый текст при сбое данных), неделимый заголовок карточки остаётся в своей колонке (#180/#169), на 390px содержательная ссылка не режется многоточием без title и не ниже 44px, а страница не уходит в горизонтальный скролл (#168), статус и этап на карточке различимы, а адреса набраны моноширинным (#169), заявки из verso видны на /leads и статус меняется с экрана (#179)
 npx playwright test --project=a11y  # те же 9 a11y-тестов + 1 setup-логин = 10 тестов отдельным прогоном: axe-core, WCAG 2 A/AA, serious/critical = 0 на лендинге, входе, 404, дашборде, счетах, доске задач, воронке, заявках, настройках
 ```
 
@@ -122,7 +122,7 @@ npx playwright test --project=a11y  # те же 9 a11y-тестов + 1 setup-л
 - CSV-инъекции нейтрализуются (`'`-префикс, CWE-1236), импорт ограничен 5 МБ.
 - Без `BETTER_AUTH_SECRET` production-сборка падает сразу (fail-closed), а не раздаёт forgeable-сессии.
 - Удаление любых сущностей — только ADMIN: `tests/server/procedure-matrix.test.ts` обходит
-  все 56 процедур живого `appRouter._def` и требует `FORBIDDEN` для MANAGER на каждой
+  все 54 процедур живого `appRouter._def` и требует `FORBIDDEN` для MANAGER на каждой
   из 9 delete-процедур (`activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete`
   + `pipeline.deleteStage`) и на всём 17-процедурном админ-контуре; `tests/server/access.test.ts`
   держит то же на уровне поведения (создание/редактирование доступны MANAGER).
@@ -156,7 +156,7 @@ Next.js 16 (App Router, Cache Components, Partial Prerender) · React 19 · Type
 
 ## Безопасность
 
-- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`). Граница снимается с живого `appRouter._def`: `tests/server/procedure-matrix.test.ts` перебирает все 56 процедур и требует `UNAUTHORIZED` без сессии, `FORBIDDEN` для VIEWER на каждой мутации и `FORBIDDEN` для MANAGER на всех 17 админ-процедурах (9 delete-процедур — `activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete` + `pipeline.deleteStage`, плюс `customFields.create/update/reorder`, `pipeline.createStage/updateStage/reorderStages/initDefault`, `presets.applyPreset`); список зафиксирован поимённо, поэтому понижение процедуры в правах ломает тест. Под ролью VIEWER то же проверено e2e.
+- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`). Граница снимается с живого `appRouter._def`: `tests/server/procedure-matrix.test.ts` перебирает все 54 процедур и требует `UNAUTHORIZED` без сессии, `FORBIDDEN` для VIEWER на каждой мутации и `FORBIDDEN` для MANAGER на всех 17 админ-процедурах (9 delete-процедур — `activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete` + `pipeline.deleteStage`, плюс `customFields.create/update/reorder`, `pipeline.createStage/updateStage/reorderStages/initDefault`, `presets.applyPreset`); список зафиксирован поимённо, поэтому понижение процедуры в правах ломает тест. Под ролью VIEWER то же проверено e2e.
 - **Заголовки** (e2e сверяет живой `Content-Security-Policy` с строкой `CSP_HEADER` из `next.config` равенством, а не подстрокой): `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests`. `'unsafe-inline'` в `script-src` — сознательный fallback, а не забывчивость: nonce-режим требует динамического рендера всех страниц и несовместим с Cache Components/PPR (проект статический + partial prerender), а inline-скрипты гидрации в HTML есть — замер 01.12.2026: 16 на `/dashboard` и 19 на `/`, и оба числа под той же e2e-проверкой сборки; `unsafe-eval` в production-заголовке нет, это отдельная проверка теста. Experimental `sri` ставит `integrity=sha256` не на все чанки: измерено 6 из 21 тега `<script src>` на `/dashboard` и 6 из 15 на `/`, у таблиц стилей — 0 из 1; эти же пары чисел e2e сверяет с живым замером этой же сборки — сдвинулась сборка, красным станет тест, а не документация; все чанки приходят с того же origin, который уже разрешён `script-src 'self'`, поэтому SRI здесь — усиление цепочки поставки, а не граница выполнения. Равно проверяются `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation выключены).
 - **Секрет**: без `BETTER_AUTH_SECRET` в production процесс падает при старте (fail-closed), поддельные сессии невозможны.
 - **CSV**: инъекции формул (`= + - @ Tab CR`, CWE-1236) нейтрализуются префиксом `'`; импорт ограничен 5 МБ.

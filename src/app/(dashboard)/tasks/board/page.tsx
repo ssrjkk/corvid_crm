@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { GripVertical } from "lucide-react"
+import { TaskEditor } from "@/components/task-editor"
 import { formatDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
 import { usePermissions } from "@/lib/use-permissions"
 
@@ -44,7 +45,7 @@ function priorityVariant(priority: string): "default" | "secondary" | "destructi
   return "secondary"
 }
 
-function TaskCardBody({ task }: { task: Task }) {
+function TaskCardBody({ task, editable }: { task: Task; editable: boolean }) {
   return (
     <Card>
       <CardContent className="space-y-2 p-3 pr-10">
@@ -59,6 +60,7 @@ function TaskCardBody({ task }: { task: Task }) {
           {task.dueDate && (
             <span className="text-xs text-muted-foreground">до {formatDateOnly(task.dueDate)}</span>
           )}
+          {editable && <TaskEditor task={task} />}
         </div>
         {(task.deal || task.project) && (
           <div className="space-y-0.5 border-t pt-2 text-xs text-muted-foreground">
@@ -101,7 +103,7 @@ function SortableTaskCard({ task, disabled }: { task: Task; disabled: boolean })
   }
   return (
     <div ref={setNodeRef} style={style} className="relative">
-      <TaskCardBody task={task} />
+      <TaskCardBody task={task} editable={!disabled} />
       {!disabled && (
         <button
           type="button"
@@ -264,7 +266,9 @@ export default function TasksBoardPage() {
         <DragOverlay>
           {activeTask ? (
             <div className="w-72">
-              <TaskCardBody task={activeTask} />
+              {/* Оверлей — снимок перетаскиваемой карточки: действия в нём не
+                  нажимаются, поэтому редактор и удаление не рендерим. */}
+              <TaskCardBody task={activeTask} editable={false} />
             </div>
           ) : null}
         </DragOverlay>

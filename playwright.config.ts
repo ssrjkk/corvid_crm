@@ -94,7 +94,9 @@ export default defineConfig({
     {
       name: "viewer",
       testMatch: /(^|[\\/])viewer\.spec\.ts$/,
-      dependencies: ["setup-viewer"],
+      // setup нужен наравне с setup-viewer: спек создаёт якорные записи админской
+      // сессией из e2e/.auth.json — без файла тест падал бы на newContext.
+      dependencies: ["setup", "setup-viewer"],
       use: {
         storageState: "e2e/.auth-viewer.json",
       },

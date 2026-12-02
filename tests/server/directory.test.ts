@@ -124,7 +124,7 @@ describe("projects.getAll / getById / update (даты)", () => {
 
   it("VIEWER не может менять проект", async () => {
     await expect(
-      viewer.projects.updateStatus({ id: projectId, status: "COMPLETED" })
+      viewer.projects.update({ id: projectId, status: "COMPLETED" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" })
   })
 })

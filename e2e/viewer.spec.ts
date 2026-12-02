@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, request as apiRequest, test, type APIRequestContext } from "@playwright/test"
 
 /**
  * Матрица прав в реальном UI под ролью VIEWER: читать можно всё,
@@ -6,6 +6,50 @@ import { expect, test } from "@playwright/test"
  * здесь проверяется, что UI-гейты (canWrite/canDelete) реально скрывают
  * недоступные действия.
  */
+
+const MARKER = "E2E Viewer"
+const SURFACES = [
+  { path: "/companies", name: `${MARKER}-компания`, label: /^Удалить компанию/ },
+  { path: "/contacts", name: `${MARKER} Зритель`, label: /^Удалить контакт/ },
+  { path: "/deals", name: `${MARKER}-сделка`, label: /^Удалить сделку/ },
+  { path: "/projects", name: `${MARKER}-проект`, label: /^Удалить проект/ },
+  { path: "/activities", name: `${MARKER}-активность`, label: /^Удалить активность/ },
+  { path: "/tasks", name: `${MARKER}-задача`, label: /^Удалить задачу/ },
+] as const
+
+function unwrap(body: unknown) {
+  const entry = Array.isArray(body) ? body[0] : body
+  return (entry as { result?: { data?: { json?: unknown } } })?.result?.data?.json
+}
+
+type Row = { id: string; name?: string; title?: string; firstName?: string }
+
+async function rows(admin: APIRequestContext, router: string) {
+  const res = await admin.get(`/api/trpc/${router}.getAll`)
+  expect(res.ok(), `${router}.getAll: ${await res.text()}`).toBe(true)
+  return (unwrap(await res.json()) ?? []) as Row[]
+}
+
+async function mutate(admin: APIRequestContext, path: string, payload: unknown) {
+  const res = await admin.post(`/api/trpc/${path}`, { data: { json: payload } })
+  expect(res.ok(), `${path}: ${await res.text()}`).toBe(true)
+}
+
+/**
+ * Снять по метке всё, что осталось от прерванного или повторного прогона.
+ * Нетривиальность проверки ниже — не в счётчике, а в том, что каждая карточка
+ * обязана быть видна под VIEWER до требования «кнопки удаления нет».
+ */
+async function sweepFixtures(admin: APIRequestContext) {
+  for (const router of ["projects", "activities", "tasks", "contacts", "deals", "companies"]) {
+    for (const row of await rows(admin, router)) {
+      const text = `${row.name ?? ""} ${row.title ?? ""} ${row.firstName ?? ""}`
+      if (!text.includes(MARKER)) continue
+      await mutate(admin, `${router}.delete`, { id: row.id })
+    }
+  }
+}
+
 test.describe("Роль VIEWER: только чтение", () => {
   test("дашборд открывается с данными (чтение разрешено)", async ({ page }) => {
     await page.goto("/dashboard")
@@ -43,5 +87,51 @@ test.describe("Роль VIEWER: только чтение", () => {
     await page.goto("/settings")
     await expect(page.getByRole("heading", { name: "Настройки" })).toBeVisible()
     await expect(page.getByText("Новый этап")).toHaveCount(0)
+  })
+
+  test("волна 1: на всех шести поверхностях удаления нет, даже когда записи есть", async ({
+    page,
+  }) => {
+    // Админ-сессия нужна только чтобы создать якоря. Без записей в списке
+    // toHaveCount(0) прошёл бы на пустой странице и не доказал бы, что кнопка
+    // скрыта именно из-за canDelete, а не из-за отсутствия данных.
+    // Origin берём из открытой страницы, а не из продублированной в спеке поры:
+    // единственный источник истины для адреса — baseURL конфига.
+    await page.goto("/")
+    const admin = await apiRequest.newContext({
+      baseURL: new URL(page.url()).origin,
+      storageState: "e2e/.auth.json",
+    })
+    try {
+      await sweepFixtures(admin)
+      await mutate(admin, "companies.create", { name: `${MARKER}-компания` })
+      await mutate(admin, "contacts.create", { firstName: MARKER, lastName: "Зритель" })
+      await mutate(admin, "deals.create", { title: `${MARKER}-сделка` })
+      await mutate(admin, "activities.create", {
+        title: `${MARKER}-активность`,
+        content: "Запись для проверки гейта canDelete.",
+      })
+      await mutate(admin, "tasks.create", { title: `${MARKER}-задача` })
+      // Проект обязана иметь сделку-основание: берём демо-сделку, а не свою.
+      const dealId = (await rows(admin, "deals")).find(
+        (row) => row.title !== `${MARKER}-сделка`,
+      )?.id
+      expect(dealId, "нет ни одной сделки — seed-demo не применён").toBeTruthy()
+      await mutate(admin, "projects.create", { name: `${MARKER}-проект`, dealId })
+
+      for (const surface of SURFACES) {
+        await page.goto(surface.path)
+        const card = page.locator('[data-slot="card"]').filter({ hasText: surface.name })
+        // Чтение разрешено: запись видна. Это и есть якорь нетривиальности —
+        // без него «ноль кнопок» неотличим от «ноль записей».
+        await expect(card).toHaveCount(1)
+        // Гейт: ни в карточке, ни на странице кнопки удаления нет.
+        await expect(card.getByRole("button", { name: surface.label })).toHaveCount(0)
+        await expect(page.getByLabel(surface.label)).toHaveCount(0)
+      }
+    } finally {
+      await sweepFixtures(admin)
+      await admin.dispose()
+    }
   })
 })

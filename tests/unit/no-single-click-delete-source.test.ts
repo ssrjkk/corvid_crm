@@ -28,6 +28,24 @@ const ONCLICK_MUTATE = /onClick=\{[^{}]*?\b([A-Za-z_$][\w$]*)\.mutate\(/g
 /** Полностью согласованные одиночные клики: файл + имя мутации. */
 const ALLOWED = new Set(["app/(dashboard)/settings/page.tsx:removeStage"])
 
+/**
+ * Все места, где UI подписан на серверное удаление. Волна 1 закрыла мёртвые
+ * delete-процедуры: компаний, контактов, проектов, активностей и задач, поэтому
+ * список совпадает с девятью delete-процедурами appRouter (см.
+ * tests/server/procedure-matrix.test.ts), а settings несёт две из них —
+ * customFields.delete и pipeline.deleteStage.
+ */
+const DELETE_SITES = [
+  "app/(dashboard)/activities/page.tsx",
+  "app/(dashboard)/companies/page.tsx",
+  "app/(dashboard)/contacts/page.tsx",
+  "app/(dashboard)/deals/page.tsx",
+  "app/(dashboard)/invoices/page.tsx",
+  "app/(dashboard)/projects/page.tsx",
+  "app/(dashboard)/settings/page.tsx",
+  "app/(dashboard)/tasks/page.tsx",
+]
+
 function walk(dir: string): string[] {
   const out: string[] = []
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -82,23 +100,15 @@ describe("Разрушительные действия не исполняют�
     expect(unexpected).toEqual([])
   })
 
-  it("все три места удаления записей идут через ConfirmDelete", () => {
-    for (const where of [
-      "app/(dashboard)/deals/page.tsx",
-      "app/(dashboard)/invoices/page.tsx",
-      "app/(dashboard)/settings/page.tsx",
-    ]) {
+  it("каждое место удаления записей идёт через ConfirmDelete", () => {
+    for (const where of DELETE_SITES) {
       const text = fs.readFileSync(path.join(SRC, where), "utf8")
       expect(text, where).toContain('import { ConfirmDelete } from "@/components/confirm-delete"')
     }
     const confirmSites = files.filter((file) =>
       fs.readFileSync(file, "utf8").includes("<ConfirmDelete"),
     )
-    expect(confirmSites.map(rel).sort()).toEqual([
-      "app/(dashboard)/deals/page.tsx",
-      "app/(dashboard)/invoices/page.tsx",
-      "app/(dashboard)/settings/page.tsx",
-    ])
+    expect(confirmSites.map(rel).sort()).toEqual([...DELETE_SITES].sort())
   })
 
   it("каждая подписка на серверное удаление живёт в странице с ConfirmDelete", () => {
@@ -109,18 +119,15 @@ describe("Разрушительные действия не исполняют�
     //
     // Замер поверхности разрушительных процедур (`grep -rn "\.delete\b" src/server`):
     // 9 штук — activity, company, contact, customField, deal, invoice,
-    // pipelineStage, project, task. В UI подписаны только три из них (плюс
-    // pipelineStage: removeStage, согласованное исключение), поэтому список ниже
-    // — про реально доступные удаления, а не про то, чего в интерфейсе нет.
-    const wired = files
-      .filter((file) => /trpc\.[A-Za-z0-9_]+\.(delete|remove)\w*\.useMutation/.test(fs.readFileSync(file, "utf8")))
-      .map(rel)
-      .sort()
-    expect(wired).toEqual([
-      "app/(dashboard)/deals/page.tsx",
-      "app/(dashboard)/invoices/page.tsx",
-      "app/(dashboard)/settings/page.tsx",
-    ])
+    // pipelineStage, project, task. После волны 1 все девять подписаны в UI,
+    // поэтому список ниже = реальный список удалений, а не подмножество.
+    const subscriptions = files.flatMap((file) =>
+      [...fs.readFileSync(file, "utf8").matchAll(/trpc\.[A-Za-z0-9_]+\.(?:delete|remove)\w*\.useMutation/g)]
+        .map((match) => `${rel(file)} → ${match[0].replace(".useMutation", "")}`),
+    )
+    expect(subscriptions.length, `подписок на удаление должно быть ровно по одной на процедуру: ${subscriptions.join(", ")}`).toBe(9)
+    const wired = [...new Set(subscriptions.map((line) => line.split(" → ")[0]))].sort()
+    expect(wired).toEqual([...DELETE_SITES].sort())
     // Позитивный контроль: пустой список неотличим от сломанной регулярки.
     expect(wired.length).toBeGreaterThan(0)
   })

@@ -52,3 +52,98 @@ describe("tasks.getAll", () => {
     expect(withDeal).toBeDefined()
   })
 })
+
+/**
+ * Контракт карточки правки задачи (components/task-editor.tsx) — единственного
+ * потребителя tasks.update.update-инпут намеренно трёхзначный: undefined = «не
+ * трогать», null = «отвязать/очистить», значение = «поставить». Без этого поля,
+ * которые редактор не присылает, молча обнулились бы.
+ */
+describe("tasks.update", () => {
+  it("правит поля и очищает описание через null", async () => {
+    const caller = makeCaller("ADMIN")
+    const task = await caller.tasks.create({
+      title: "Черновик",
+      description: "Первый вариант",
+      dueDate: "2026-12-01",
+      dealId,
+    })
+    expect(task.description).toBe("Первый вариант")
+
+    const renamed = await caller.tasks.update({
+      id: task.id,
+      title: "Чистовик",
+      description: null,
+      dueDate: null,
+      priority: "URGENT",
+    })
+    expect(renamed.title).toBe("Чистовик")
+    expect(renamed.description).toBeNull()
+    expect(renamed.dueDate).toBeNull()
+    expect(renamed.priority).toBe("URGENT")
+  })
+
+  it("статус через update синхронен с completedAt", async () => {
+    const caller = makeCaller("ADMIN")
+    const task = await caller.tasks.create({ title: "Готовится к закрытию", dealId })
+    expect(task.completedAt).toBeNull()
+
+    const done = await caller.tasks.update({ id: task.id, status: "DONE" })
+    expect(done.completedAt).toBeInstanceOf(Date)
+
+    // Обратный ход: снимание статуса обязано снять и отметку выполнения,
+    // иначе дашборд считает задачу закрытой при статусе «В работе».
+    const reopened = await caller.tasks.update({ id: task.id, status: "IN_PROGRESS" })
+    expect(reopened.status).toBe("IN_PROGRESS")
+    expect(reopened.completedAt).toBeNull()
+  })
+
+  it("перевыпускает задачу между сделкой и проектом; undefined не отвязывает", async () => {
+    const caller = makeCaller("ADMIN")
+    const other = await caller.deals.create({ title: "Другая сделка" })
+    const project = await caller.projects.create({ name: "Проект правки", dealId: other.id })
+    const task = await caller.tasks.create({ title: "Переносимая", dealId })
+
+    // Редактор открылся и отправил только заголовок — привязки обязаны остаться.
+    const untouched = await caller.tasks.update({ id: task.id, title: "Переносимая 2" })
+    expect(untouched.dealId).toBe(dealId)
+    expect(untouched.projectId).toBeNull()
+
+    const moved = await caller.tasks.update({
+      id: task.id,
+      dealId: other.id,
+      projectId: project.id,
+    })
+    expect(moved.dealId).toBe(other.id)
+    expect(moved.projectId).toBe(project.id)
+
+    const unlinked = await caller.tasks.update({ id: task.id, dealId: null, projectId: null })
+    expect(unlinked.dealId).toBeNull()
+    expect(unlinked.projectId).toBeNull()
+  })
+
+  it("VIEWER не может править задачу", async () => {
+    const admin = makeCaller("ADMIN")
+    const viewer = makeCaller("VIEWER")
+    const task = await admin.tasks.create({ title: "Только для чтения", dealId })
+    await expect(viewer.tasks.update({ id: task.id, title: "Хаос" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    })
+  })
+})
+
+describe("tasks.delete", () => {
+  it("ADMIN удаляет, VIEWER получает FORBIDDEN", async () => {
+    const admin = makeCaller("ADMIN")
+    const viewer = makeCaller("VIEWER")
+    const guarded = await admin.tasks.create({ title: "Не удалить чужими руками", dealId })
+    await expect(viewer.tasks.delete({ id: guarded.id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    })
+    expect(await viewer.tasks.getAll().then((l) => l.some((t) => t.id === guarded.id))).toBe(true)
+
+    const doomed = await admin.tasks.create({ title: "Удаляемая", dealId })
+    await admin.tasks.delete({ id: doomed.id })
+    expect(await admin.tasks.getAll().then((l) => l.some((t) => t.id === doomed.id))).toBe(false)
+  })
+})

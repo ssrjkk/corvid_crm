@@ -75,15 +75,6 @@ export const projectsRouter = router({
       })
     }),
 
-  updateStatus: authedProcedure
-    .input(z.object({ id: z.string(), status: z.nativeEnum(ProjectStatus) }))
-    .mutation(async ({ input }) => {
-      return prisma.project.update({
-        where: { id: input.id },
-        data: { status: input.status },
-      })
-    }),
-
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input }) => {

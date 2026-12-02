@@ -80,12 +80,39 @@ function tagAttrs(text: string, name: string): { attrs: string; line: number; bo
   return out
 }
 
-/** Видимое слово внутри тега: разметка и `{}`-выражения вычтены. */
+/**
+ * Видимое слово внутри тега: разметка и `{}`-выражения вычтены.
+ *
+ * Посимвольно, а не регулярной срезкой тегов: такой фильтр CodeQL правомерно
+ * считает неполным (`js/bad-tag-filter`), и он же реально режет не там — в
+ * `<Icon path="a>b" />` первая `>` оказывается внутри строки атрибута. Кавычки и глубина считаются как в tagAttrs: необработанный хвост
+ * атрибутов попал бы в «видимый текст» и молча оправдал безымянную иконку.
+ */
 function visibleText(body: string): string {
-  return body
-    .replace(/\{[^{}]*\}/g, "")
-    .replace(/<[^>]*>/g, "")
-    .replace(/\s+/g, "")
+  let out = ""
+  let depth = 0
+  let quote = ""
+  for (const ch of body) {
+    if (depth > 0) {
+      if (quote) {
+        if (ch === quote) quote = ""
+        continue
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch
+        continue
+      }
+      if (ch === "<" || ch === "{") depth++
+      else if (ch === ">" || ch === "}") depth--
+      continue
+    }
+    if (ch === "<" || ch === "{") {
+      depth++
+      continue
+    }
+    if (!/\s/.test(ch)) out += ch
+  }
+  return out
 }
 
 const NAMED = /(?:^|\s)(?:id|aria-label|aria-labelledby)=/
@@ -132,7 +159,11 @@ describe("Каждый контрол назван (#165)", () => {
     // означают сломанную грамматику сканера, а не чистый код.
     expect(triggers.length).toBeGreaterThanOrEqual(20)
     expect(labels.length).toBeGreaterThanOrEqual(30)
-    expect(iconButtons.length).toBeGreaterThanOrEqual(10)
+    expect(iconButtons.length).toBeGreaterThanOrEqual(20)
+    // Замер этого прогона: все 21 button size="icon|icon-sm" в src/ — голые
+    // иконки, то есть именно они и составляют нагрузку на вторую проверку.
+    // Нулевой счётчик означал бы сломавшийся классификатор, а не чистый код.
+    expect(iconButtons.filter((tag) => visibleText(tag.body) === "").length).toBeGreaterThanOrEqual(15)
     const deals = read(path.join(SRC, "app/(dashboard)/deals/page.tsx"))
     expect(deals).toContain('htmlFor="deals-status-filter"')
     expect(deals).toContain('id="deals-status-filter"')
@@ -167,6 +198,15 @@ describe("Каждый контрол назван (#165)", () => {
         .map(([id, lines]) => `${rel(file)} → #${id} на строках ${lines.join(", ")}`),
     )
     expect(dupes).toEqual([])
+  })
+
+  it("классификатор различает голую иконку и кнопку со словом", () => {
+    expect(visibleText('<Trash2 className="h-4 w-4" />')).toBe("")
+    expect(visibleText("<Icon path=\"a>b\" />")).toBe("")
+    expect(visibleText("<Foo>{a}{b}</Foo>")).toBe("")
+    expect(visibleText("Удалить")).toBe("Удалить")
+    expect(visibleText("{icon} Текст")).toBe("Текст")
+    expect(visibleText("<Check />\n  Готово\n")).toBe("Готово")
   })
 
   it("иконки без текста названы; у ConfirmDelete с иконкой есть ariaLabel", () => {

@@ -16,9 +16,11 @@ import {
  * dialogAppeared=false, stillThere=false. Теперь клик обязан только открыть
  * AlertDialog; исчезнуть запись может после явного подтверждения.
  *
- * Проверяются три реальных места удаления (сделка, счёт, кастомное поле) и
- * полный круг в первом из них: отмена кнопкой, отмена Escape, возврат фокуса на
- * триггер, удаление только по подтверждению.
+ * Проверяются восемь реальных мест удаления (сделка, счёт, кастомное поле,
+ * компания, контакт, проект, активность, задача) и полный круг в первом из них:
+ * отмена кнопкой, отмена Escape, возврат фокуса на триггер, удаление только по
+ * подтверждению. Компания проверяется полным кругом create → edit → delete,
+ * потому что волна 1 закрыла и правку (единый редактор на detail-странице).
  *
  * Исключение осознанное и проверенное этим же файлом: удаление ПУСТОГО этапа
  * воронки остаётся в один клик — непустой этап сервер отклоняет
@@ -44,6 +46,88 @@ import {
 const DEAL_TITLE = "E2E Confirm-сделка"
 const FIELD_LABEL = "E2E Confirm поле"
 const ITEM_NAME = "E2E Confirm позиция"
+const COMPANY = "E2E Confirm-компания"
+const COMPANY_EDITED = "E2E Confirm-компания правка"
+const CONTACT = "E2E Confirm Контакт"
+const PROJECT = "E2E Confirm-проект"
+const ACTIVITY = "E2E Confirm-активность"
+const TASK = "E2E Confirm-задача"
+/** Не содержит TASK: иначе «старая подпись исчезла» было бы ложью. */
+const TASK_EDITED = "E2E Confirm-правка"
+/** Общий префикс всех записей спеки — по нему идёт самоочистка. */
+const SWEEP = "E2E Confirm"
+
+/** Пустые состояния списков — маркеры того, что список реально загружен. */
+const EMPTY = {
+  companies: /Компаний пока нет|Нет компаний по выбранным фильтрам/,
+  contacts: /Контактов пока нет|Нет контактов по выбранным фильтрам/,
+  projects: /Проектов пока нет|Нет проектов по выбранным фильтрам/,
+  activities: /Активностей пока нет/,
+  tasks: /Задач пока нет|Нет задач по выбранным фильтрам/,
+} as const
+
+function cardOf(page: Page, text: string) {
+  return page.locator('[data-slot="card"]').filter({ hasText: text })
+}
+
+/**
+ * Список загружен: либо пустое состояние, либо хотя бы одна карточка. Без этого
+ * якоря toHaveCount(0) проходит на «Загрузка…» — гейт выглядел бы зелёным,
+ * ничего не увидев (тот же класс дефекта, что в e2e/viewer.spec.ts).
+ */
+async function settledList(page: Page, emptyText: RegExp) {
+  await expect(
+    page.getByText(emptyText).or(page.locator('[data-slot="card"]').first()),
+  ).toBeVisible({ timeout: 15_000 })
+}
+
+/**
+ * Вычистить остатки прогонов, прерванных до finally. Префикс в регулярке ловит и
+ * переименованную запись, иначе правка оставляла бы сироту между запусками.
+ */
+async function sweepCards(
+  page: Page,
+  path: string,
+  text: string,
+  triggerName: RegExp,
+  heading: RegExp,
+  emptyText: RegExp,
+) {
+  await page.goto(path)
+  await settledList(page, emptyText)
+  const cards = cardOf(page, text)
+  while (await cards.count()) {
+    const before = await cards.count()
+    await openConfirm(
+      page,
+      cards.first().getByRole("button", { name: triggerName }),
+      heading,
+      cards.first(),
+    )
+    await alertDialog(page).getByRole("button", { name: "Удалить", exact: true }).click()
+    await expect(alertDialog(page)).toHaveCount(0)
+    await expect(cards).toHaveCount(before - 1)
+  }
+}
+
+/** Открыть диалог, проверить его текст и удалить запись подтверждением. */
+async function confirmCircle(
+  page: Page,
+  cards: Locator,
+  triggerName: string,
+  heading: RegExp,
+  details: string[],
+) {
+  const row = cards.first()
+  const trigger = row.getByRole("button", { name: triggerName })
+  await openConfirm(page, trigger, heading, row)
+  for (const detail of details) {
+    await expect(alertDialog(page)).toContainText(detail)
+  }
+  await cancelByButton(page, row)
+  await openConfirm(page, trigger, heading, row)
+  await acceptConfirm(page, cards)
+}
 
 function dealCard(page: Page) {
   return page.locator('[data-slot="card"]').filter({ hasText: DEAL_TITLE })
@@ -265,5 +349,152 @@ test.describe("Разрушительные действия требуют по
         .filter((row) => row.disabled !== (row.deals > 0))
         .map((row) => `${row.stage}: сделок ${row.deals}, disabled ${row.disabled}`),
     ).toEqual([])
+  })
+
+  test("компания: create → правка на detail → удаление только по подтверждению", async ({
+    page,
+  }) => {
+    await sweepCards(page, "/companies", SWEEP, /^Удалить компанию E2E Confirm/, /Удалить компанию\?/, EMPTY.companies)
+    await page.getByRole("button", { name: "Добавить компанию" }).click()
+    const dialog = page.getByRole("dialog", { name: "Добавить компанию" })
+    await dialog.getByLabel("Название *").fill(COMPANY)
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click()
+    await expect(page.getByText("Компания создана")).toBeVisible()
+    await expect(cardOf(page, COMPANY)).toHaveCount(1)
+    try {
+      // Волна 1: у компании есть правка, и она обязана дойти до списка, а не
+      // остаться в памяти формы.
+      await page.getByRole("link", { name: COMPANY }).first().click()
+      await expect(page.getByRole("heading", { name: COMPANY })).toBeVisible()
+      await page.getByRole("button", { name: "Редактировать" }).click()
+      await page.locator("#company-name").fill(COMPANY_EDITED)
+      await page.getByRole("button", { name: "Сохранить" }).click()
+      await expect(page.getByText("Компания обновлена")).toBeVisible()
+      await expect(page.getByRole("heading", { name: COMPANY_EDITED })).toBeVisible()
+
+      await page.goto("/companies")
+      await settledList(page, EMPTY.companies)
+      const cards = cardOf(page, COMPANY)
+      await expect(cards).toHaveCount(1)
+      await confirmCircle(page, cards, `Удалить компанию ${COMPANY_EDITED}`, /Удалить компанию\?/, [
+        COMPANY_EDITED,
+        // Каскад честный: CompanyFieldValue — onDelete: Cascade, остальные — SetNull.
+        "кастомные поля будут удалены",
+      ])
+    } finally {
+      await sweepCards(page, "/companies", SWEEP, /^Удалить компанию E2E Confirm/, /Удалить компанию\?/, EMPTY.companies)
+    }
+  })
+
+  test("контакт: диалог называет контакт и обещает настоящую отвязку", async ({ page }) => {
+    await sweepCards(page, "/contacts", SWEEP, /^Удалить контакт E2E Confirm/, /Удалить контакт\?/, EMPTY.contacts)
+    await page.getByRole("button", { name: "Добавить контакт" }).click()
+    const dialog = page.getByRole("dialog", { name: "Добавить контакт" })
+    await dialog.getByLabel("Имя *").fill("E2E Confirm")
+    await dialog.getByLabel("Фамилия").fill("Контакт")
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click()
+    await expect(page.getByText("Контакт создан")).toBeVisible()
+    const cards = cardOf(page, CONTACT)
+    await expect(cards).toHaveCount(1)
+    try {
+      await confirmCircle(page, cards, `Удалить контакт ${CONTACT}`, /Удалить контакт\?/, [
+        CONTACT,
+        "Сделки и активности потеряют привязку к контакту",
+      ])
+    } finally {
+      await sweepCards(page, "/contacts", SWEEP, /^Удалить контакт E2E Confirm/, /Удалить контакт\?/, EMPTY.contacts)
+    }
+  })
+
+  test("проект: удаление через диалог, сделка-основание переживает его", async ({ page }) => {
+    await sweepCards(page, "/projects", SWEEP, /^Удалить проект E2E Confirm/, /Удалить проект\?/, EMPTY.projects)
+    await createDeal(page)
+    await page.goto("/projects")
+    await settledList(page, EMPTY.projects)
+    await page.getByRole("button", { name: "Новый проект" }).click()
+    const dialog = page.getByRole("dialog", { name: "Создать проект" })
+    await dialog.getByLabel("Название *").fill(PROJECT)
+    await dialog.getByLabel("Сделка *").click()
+    // Опции закрытых попапов остаются в DOM, поэтому локатор смотрит только в
+    // открытый. Отдельно фиксируется путь мышью: до правки z-index у Positioner
+    // попап рисовался ПОД контентом диалога (замер elementFromPoint в живом
+    // рендере отдавал label «Описание»), и выбрать сделку мышью было нельзя.
+    const popup = page.locator('[data-slot="select-content"][data-open]')
+    await expect(popup).toHaveCount(1)
+    await popup.getByRole("option", { name: DEAL_TITLE }).click()
+    await expect(dialog.getByLabel("Сделка *")).toContainText(DEAL_TITLE)
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click()
+    await expect(page.getByText("Проект создан")).toBeVisible()
+    const cards = cardOf(page, PROJECT)
+    await expect(cards).toHaveCount(1)
+    try {
+      await confirmCircle(page, cards, `Удалить проект ${PROJECT}`, /Удалить проект\?/, [
+        PROJECT,
+        "Связанные задачи останутся",
+      ])
+      // Обратная сторона каскада: удаляется проект, а не его сделка.
+      await page.goto("/deals")
+      await expect(dealCard(page)).toHaveCount(1)
+    } finally {
+      await sweepCards(page, "/projects", SWEEP, /^Удалить проект E2E Confirm/, /Удалить проект\?/, EMPTY.projects)
+      await deleteConfirmDeals(page)
+    }
+  })
+
+  test("активность: запись истории удаляется только по подтверждению", async ({ page }) => {
+    await sweepCards(page, "/activities", SWEEP, /^Удалить активность E2E Confirm/, /Удалить активность\?/, EMPTY.activities)
+    await page.getByRole("button", { name: "Добавить активность" }).click()
+    const dialog = page.getByRole("dialog", { name: "Добавить активность" })
+    await dialog.getByLabel("Заголовок").fill(ACTIVITY)
+    await dialog.getByLabel("Содержание *").fill("Запись гейта #166: удаляется через диалог.")
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click()
+    await expect(page.getByText("Активность добавлена")).toBeVisible()
+    const cards = cardOf(page, ACTIVITY)
+    await expect(cards).toHaveCount(1)
+    try {
+      await confirmCircle(page, cards, `Удалить активность ${ACTIVITY}`, /Удалить активность\?/, [
+        ACTIVITY,
+        // Activity — лист: каскада нет, и обещать нечего, кроме необратимости.
+        "Запись исчезнет из истории",
+      ])
+    } finally {
+      await sweepCards(page, "/activities", SWEEP, /^Удалить активность E2E Confirm/, /Удалить активность\?/, EMPTY.activities)
+    }
+  })
+
+  test("задача: create → правка через единый редактор → delete", async ({ page }) => {
+    await sweepCards(page, "/tasks", SWEEP, /^Удалить задачу E2E Confirm/, /Удалить задачу\?/, EMPTY.tasks)
+    await page.getByRole("button", { name: "Добавить задачу" }).click()
+    const dialog = page.getByRole("dialog", { name: "Создать задачу" })
+    await dialog.getByLabel("Название *").fill(TASK)
+    await dialog.getByRole("button", { name: "Создать", exact: true }).click()
+    await expect(page.getByText("Задача создана")).toBeVisible()
+    await expect(cardOf(page, TASK)).toHaveCount(1)
+    try {
+      await cardOf(page, TASK)
+        .first()
+        .getByRole("button", { name: `Правка задачи ${TASK}` })
+        .click()
+      const edit = page.getByRole("dialog", { name: "Правка задачи" })
+      await expect(edit).toBeVisible()
+      // Правка — не только заголовок: через неё доступны привязки, которые
+      // раньше можно было изменить лишь перетаскиванием по доске.
+      await expect(edit.getByLabel("Сделка")).toBeVisible()
+      await expect(edit.getByLabel("Проект")).toBeVisible()
+      await edit.getByLabel("Название *").fill(TASK_EDITED)
+      await edit.getByRole("button", { name: "Сохранить" }).click()
+      await expect(page.getByText("Задача обновлена")).toBeVisible()
+      // Список пересобран инвалидацией, а не новым мутацией-объектом в памяти.
+      await expect(cardOf(page, TASK)).toHaveCount(0)
+      const edited = cardOf(page, TASK_EDITED)
+      await expect(edited).toHaveCount(1)
+
+      await confirmCircle(page, edited, `Удалить задачу ${TASK_EDITED}`, /Удалить задачу\?/, [
+        TASK_EDITED,
+        "Задача исчезнет из списков сделки и проекта",
+      ])
+    } finally {
+      await sweepCards(page, "/tasks", SWEEP, /^Удалить задачу E2E Confirm/, /Удалить задачу\?/, EMPTY.tasks)
+    }
   })
 })
