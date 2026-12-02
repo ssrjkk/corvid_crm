@@ -82,11 +82,17 @@ test.describe("Публичные страницы и гость", () => {
     // Пары сверяются с живым прогоном этой же сборки: сдвинулась сборка — сдвигается и
     // проза, а не остаётся враньё с датой «измерено». Дашборд берётся из сессии
     // setup-проекта: этот describe гостевой, без storageState сюда попадает /sign-in.
+    // Замер — по HTML-ответу сервера, а не по живому DOM: `page.content()`
+    // снимается в момент гидрации, и лениво подгруженные чанки попадают в него
+    // или нет (6/21 против 6/23 на разных прогонах). Документ утверждает,
+    // СКОЛЬКО чанков с integrity отдаёт сервер, — ровно это и измеряется;
+    // `/` выше берётся тем же способом (request.get), иначе пары несопоставимы.
     const admin = await browser.newContext({ storageState: resolve("e2e/.auth.json") })
     const adminPage = await admin.newPage()
-    await adminPage.goto("/dashboard")
+    const dashRes = await adminPage.goto("/dashboard")
+    expect(dashRes, "переход на /dashboard не вернул HTTP-ответ").not.toBeNull()
     await expect(adminPage).toHaveURL(/\/dashboard/)
-    const dashHtml = await adminPage.content()
+    const dashHtml = await dashRes!.text()
     const dashChunks = dashHtml.match(/<script\b[^>]*\bsrc=[^>]*>/g) ?? []
     const dashHashed = dashChunks.filter((s) => /\bintegrity=/.test(s))
     const sheets = dashHtml.match(/<link\b[^>]*\brel="stylesheet"[^>]*>/g) ?? []
@@ -615,6 +621,113 @@ test.describe("Заявки из verso на /leads (регресс #179)", () =>
     await request.post("/api/trpc/leads.setStatus", {
       data: { json: { id: target!.id, status: "NEW" } },
     })
+  })
+})
+
+/**
+ * Волна 2: конверсия заявки. Без неё «воронка от заявки до оплаты» из
+ * docs/index.html существовала только на словах — Lead.contactId/dealId не
+ * писались нигде.
+ *
+ * Круг самоочищающийся: удаления заявок в проекте нет (список delete зафиксирован
+ * гейтом), поэтому демо-лид возвращается в «NEW без связей» командами
+ * deals.delete + contacts.delete + leads.setStatus. Lead.contactId/dealId объявлены
+ * ON DELETE SET NULL (20261130000000_add_lead), а better-sqlite3 держит
+ * `PRAGMA foreign_keys = ON` — после удалений лид снова конвертируется, что и
+ * проверяет второй reset в конце теста.
+ */
+type LeadRow = {
+  id: string
+  name: string | null
+  status: string
+  deal: { id: string } | null
+  contact: { id: string } | null
+}
+
+async function demoLead(request: APIRequestContext): Promise<LeadRow | undefined> {
+  const rows = (unwrap(await (await request.get("/api/trpc/leads.getAll")).json()) ?? []) as LeadRow[]
+  return rows.find((r) => r.name === DEMO_LEAD)
+}
+
+async function resetDemoLead(request: APIRequestContext) {
+  const lead = await demoLead(request)
+  if (!lead) return
+  if (lead.deal) {
+    const res = await request.post("/api/trpc/deals.delete", { data: { json: { id: lead.deal.id } } })
+    expect(res.ok(), `deals.delete: ${await res.text()}`).toBe(true)
+  }
+  if (lead.contact) {
+    const res = await request.post("/api/trpc/contacts.delete", {
+      data: { json: { id: lead.contact.id } },
+    })
+    expect(res.ok(), `contacts.delete: ${await res.text()}`).toBe(true)
+  }
+  if (lead.status !== "NEW") {
+    await request.post("/api/trpc/leads.setStatus", { data: { json: { id: lead.id, status: "NEW" } } })
+  }
+}
+
+test.describe("Конверсия заявки в контакт и сделку (волна 2)", () => {
+  test("«В сделку» создаёт записи, даёт живые ссылки, повтор отказывает, круг закрывается", async ({
+    page,
+    request,
+  }) => {
+    await resetDemoLead(request)
+
+    await page.goto("/leads")
+    const card = page.locator('[data-slot="card"]').filter({ hasText: DEMO_LEAD }).first()
+    await expect(card, "демо-лид не отрисован").toBeVisible()
+    await expect(card.getByRole("link", { name: /^Сделка:/ })).toHaveCount(0)
+    await expect(card.getByRole("link", { name: /^Контакт:/ })).toHaveCount(0)
+
+    await card
+      .getByRole("button", { name: `Конвертировать заявку ${DEMO_LEAD} в контакт и сделку` })
+      .click()
+    await expect(page.getByText("Заявка конвертирована: Ирина и сделка созданы")).toBeVisible()
+
+    // Ссылки вместо мёртвого бейджа CONVERTED.
+    const contactLink = card.getByRole("link", { name: "Контакт: Ирина Соколова" })
+    const dealLink = card.getByRole("link", { name: "Сделка: Заявка: Ирина Соколова" })
+    await expect(contactLink).toBeVisible()
+    await expect(dealLink).toBeVisible()
+    await expect(dealLink).toHaveAttribute("href", /^\/deals\/[^/]+$/)
+    await expect(contactLink).toHaveAttribute("href", /^\/contacts\/[^/]+$/)
+    // Кнопка не остаётся мёртвой: для CONVERTED её нет, статус виден в селекте.
+    await expect(card.getByRole("button", { name: /^Конвертировать заявку/ })).toHaveCount(0)
+    await expect(page.getByLabel(/^Статус заявки:/).first()).toContainText("Конвертирована")
+
+    // Ссылки ведут на существующие записи, а созданные видны в чужих списках —
+    // ровно то, ради чего инвалидируются contacts/deals, а не только заявки.
+    await dealLink.click()
+    await expect(page).toHaveURL(/\/deals\/[^/]+$/)
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Заявка: Ирина Соколова")
+    await page.goto("/contacts")
+    await expect(
+      page.locator('[data-slot="card"]').filter({ hasText: "Ирина Соколова" }).first()
+    ).toBeVisible()
+
+    // Идемпотентность на сервере: UI кнопку спрятал, но второй вызов обязан быть
+    // CONFLICT, а не вторая сделка.
+    const converted = await demoLead(request)
+    const again = await request.post("/api/trpc/leads.convert", { data: { json: { id: converted!.id } } })
+    expect(again.status(), await again.text()).toBe(409)
+    const deals = (unwrap(await (await request.get("/api/trpc/deals.getAll")).json()) ?? []) as {
+      title: string
+    }[]
+    expect(deals.filter((d) => d.title === "Заявка: Ирина Соколова")).toHaveLength(1)
+
+    // Закрытие круга: записи удалены, лид снова NEW и без связей — следующий
+    // прогон конвертирует его так же, как этот.
+    await resetDemoLead(request)
+    const restored = await demoLead(request)
+    expect(restored?.status).toBe("NEW")
+    expect(restored?.deal, "deals.delete не отцепил сделку от заявки").toBeNull()
+    expect(restored?.contact, "contacts.delete не отцепил контакт от заявки").toBeNull()
+    const contacts = (unwrap(await (await request.get("/api/trpc/contacts.getAll")).json()) ?? []) as {
+      firstName: string
+      lastName: string | null
+    }[]
+    expect(contacts.filter((c) => c.firstName === "Ирина" && c.lastName === "Соколова")).toHaveLength(0)
   })
 })
 

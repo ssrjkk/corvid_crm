@@ -1,13 +1,26 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { RecordCardTitle } from "@/components/record-card-title"
 import { StatusBadge } from "@/components/status-badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Inbox, Mail, Phone, Send, Handshake, User } from "lucide-react"
+import { Inbox, Mail, Phone, Plus, Send, Handshake, User, UserPlus } from "lucide-react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
@@ -70,6 +83,8 @@ export default function LeadsPage() {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
   const { data: leads, isLoading, isError, refetch } = trpc.leads.getAll.useQuery()
+  const [intakeOpen, setIntakeOpen] = useState(false)
+  const [draft, setDraft] = useState({ name: "", email: "", phone: "", telegram: "", message: "" })
   const setStatus = trpc.leads.setStatus.useMutation({
     onSuccess: (updated) => {
       utils.leads.getAll.invalidate()
@@ -79,13 +94,115 @@ export default function LeadsPage() {
       toast.error(err.message)
     },
   })
+  const createLead = trpc.leads.create.useMutation({
+    onSuccess: () => {
+      utils.leads.getAll.invalidate()
+      setIntakeOpen(false)
+      setDraft({ name: "", email: "", phone: "", telegram: "", message: "" })
+      toast.success("Заявка добавлена")
+    },
+    onError: (err) => {
+      toast.error(err.message)
+    },
+  })
+  const convertLead = trpc.leads.convert.useMutation({
+    onSuccess: (lead) => {
+      // Контакт и сделка появляются в чужих списках — инвалидировать только
+      // заявки означало бы «на /deals новой сделки нет, пока не перезагрузишь».
+      utils.leads.getAll.invalidate()
+      utils.contacts.getAll.invalidate()
+      utils.deals.getAll.invalidate()
+      utils.analytics.getSummary.invalidate()
+      const name = lead.contact?.firstName ?? "контакт"
+      toast.success(`Заявка конвертирована: ${name} и сделка созданы`)
+    },
+    onError: (err) => {
+      toast.error(err.message)
+    },
+  })
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    createLead.mutate(draft)
+  }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Заявки</h1>
-        <p className="text-muted-foreground">Обращения с сайтов, доставленные вебхуком verso</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Заявки</h1>
+          <p className="text-muted-foreground">Обращения с сайтов, доставленные вебхуком verso</p>
+        </div>
+        {canWrite && (
+          <Button variant="outline" onClick={() => setIntakeOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" aria-hidden />
+            Добавить заявку
+          </Button>
+        )}
       </div>
+
+      <Dialog open={intakeOpen} onOpenChange={setIntakeOpen}>
+        <DialogContent>
+          <form onSubmit={handleSubmit}>
+            <DialogHeader>
+              <DialogTitle>Добавить заявку</DialogTitle>
+              <DialogDescription>
+                Ручная заявка: то, что пришло не через форму verso, а письмом или звонком
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-4">
+              <div className="grid gap-2">
+                <Label htmlFor="lead-new-name">Имя</Label>
+                <Input
+                  id="lead-new-name"
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="lead-new-email">Email</Label>
+                  <Input
+                    id="lead-new-email"
+                    type="email"
+                    value={draft.email}
+                    onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="lead-new-phone">Телефон</Label>
+                  <Input
+                    id="lead-new-phone"
+                    value={draft.phone}
+                    onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="lead-new-telegram">Telegram</Label>
+                <Input
+                  id="lead-new-telegram"
+                  value={draft.telegram}
+                  onChange={(e) => setDraft({ ...draft, telegram: e.target.value })}
+                  placeholder="@username"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="lead-new-message">Сообщение</Label>
+                <Textarea
+                  id="lead-new-message"
+                  value={draft.message}
+                  onChange={(e) => setDraft({ ...draft, message: e.target.value })}
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={createLead.isPending}>
+                {createLead.isPending ? "Добавление..." : "Добавить"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {isLoading ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Загрузка…</p>
@@ -94,9 +211,17 @@ export default function LeadsPage() {
       ) : (
         <div className="space-y-3">
           {leads?.length === 0 && (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              Заявок пока нет — они появятся, когда verso доставит первую заявку
-            </p>
+            <div className="space-y-3 py-6 text-center">
+              <p className="text-sm text-muted-foreground">
+                Заявок пока нет — они появятся, когда verso доставит первую заявку
+              </p>
+              {canWrite && (
+                <Button variant="outline" onClick={() => setIntakeOpen(true)}>
+                  <Plus className="mr-2 h-4 w-4" aria-hidden />
+                  Добавить заявку вручную
+                </Button>
+              )}
+            </div>
           )}
           {leads?.map((lead, index) => (
             <LeadCard
@@ -105,7 +230,9 @@ export default function LeadsPage() {
               index={index}
               canWrite={canWrite}
               pending={setStatus.isPending}
+              converting={convertLead.isPending}
               onStatus={(status) => setStatus.mutate({ id: lead.id, status: status as Lead["status"] })}
+              onConvert={() => convertLead.mutate({ id: lead.id })}
             />
           ))}
         </div>
@@ -119,13 +246,17 @@ function LeadCard({
   index,
   canWrite,
   pending,
+  converting,
   onStatus,
+  onConvert,
 }: {
   lead: Lead
   index: number
   canWrite: boolean
   pending: boolean
+  converting: boolean
   onStatus: (status: string) => void
+  onConvert: () => void
 }) {
   const meta = parseMeta(lead.meta)
   const title = lead.name ?? meta.formName ?? "Заявка без имени"
@@ -170,6 +301,18 @@ function LeadCard({
                   <SelectItem value="LOST">Отклонена</SelectItem>
                 </SelectContent>
               </Select>
+            )}
+            {canWrite && (lead.status === "NEW" || lead.status === "QUALIFIED") && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={onConvert}
+                disabled={converting}
+                aria-label={`Конвертировать заявку ${title} в контакт и сделку`}
+              >
+                <UserPlus className="h-3.5 w-3.5" aria-hidden />
+                В сделку
+              </Button>
             )}
           </div>
         </div>
