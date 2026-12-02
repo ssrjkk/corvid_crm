@@ -6,16 +6,19 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
 
 /**
- * Глобальная граница ошибок: краш рендера любого маршрута вместо белого
- * экрана даёт брендированную карточку с кнопкой повтора (App Router
- * вызывает reset() — перерисовку сегмента без перезагрузки страницы).
+ * Граница ошибок вне дашборда (визитка, вход, 404): краш рендера вместо белого
+ * экрана даёт брендированную карточку с кнопкой повтора. Внутри дашборда её
+ * перехватывает более близкая `(dashboard)/error.tsx`, которая называет раздел.
+ *
+ * `retry`, а не `reset`: в Next 16 `reset` перерисовывает детей без перезапроса
+ * содержимого, поэтому подпись «Попробовать снова» была бы обманкой.
  */
 export default function GlobalError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string }
-  reset: () => void
+  retry: () => void
 }) {
   useEffect(() => {
     // В консоль — полный стек для отладки; пользователю — только человеческий текст.
@@ -35,7 +38,7 @@ export default function GlobalError({
           </p>
         </CardContent>
         <CardFooter className="justify-center">
-          <Button onClick={reset}>
+          <Button onClick={retry}>
             <RotateCcw className="mr-2 h-4 w-4" />
             Попробовать снова
           </Button>

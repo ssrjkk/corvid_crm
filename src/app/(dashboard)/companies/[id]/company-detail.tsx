@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
+import { DetailSkeleton } from "@/components/detail-skeleton"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { StatusBadge } from "@/components/status-badge"
 import { WebsiteLink } from "@/components/website-link"
@@ -48,7 +49,7 @@ export default function CompanyDetail({ companyId }: { companyId: string }) {
   const [editOpen, setEditOpen] = useState(false)
 
   if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка компании...</div>
+    return <DetailSkeleton caption="Загружается компания" />
   }
 
   // Сбой запроса иначе попадает в ветку «не найдена» и убеждает, что записи нет.

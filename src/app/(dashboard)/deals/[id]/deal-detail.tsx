@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
+import { DetailSkeleton } from "@/components/detail-skeleton"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/status-badge"
@@ -135,7 +136,7 @@ export default function DealDetail({ dealId }: { dealId: string }) {
   })
 
   if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка сделки...</div>
+    return <DetailSkeleton caption="Загружается сделка" />
   }
 
   // Сбой запроса иначе попадает в ветку «не найдена» и убеждает, что сделки нет.

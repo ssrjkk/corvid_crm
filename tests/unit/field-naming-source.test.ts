@@ -141,6 +141,10 @@ const labels = files.flatMap((file) => {
   return hits
 })
 
+const tableHeads = files.flatMap((file) =>
+  tagAttrs(read(file), "th").map((tag) => ({ where: rel(file), ...tag })),
+)
+
 /** Литеральные id: `id="…"`; выражения `id={…}` в этот счёт не входят. */
 function literalIds(file: string): Map<string, number[]> {
   const map = new Map<string, number[]>()
@@ -164,6 +168,9 @@ describe("Каждый контрол назван (#165)", () => {
     // иконки, то есть именно они и составляют нагрузку на вторую проверку.
     // Нулевой счётчик означал бы сломавшийся классификатор, а не чистый код.
     expect(iconButtons.filter((tag) => visibleText(tag.body) === "").length).toBeGreaterThanOrEqual(15)
+    // Замер этого прогона: 6 шапок колонок — 5 в invoice-detail.tsx:171-175 и одна
+    // в примитиве TableHead. Меньше пяти значит, что сканер перестал видеть `<th`.
+    expect(tableHeads.length).toBeGreaterThanOrEqual(5)
     const deals = read(path.join(SRC, "app/(dashboard)/deals/page.tsx"))
     expect(deals).toContain('htmlFor="deals-status-filter"')
     expect(deals).toContain('id="deals-status-filter"')
@@ -221,5 +228,15 @@ describe("Каждый контрол назван (#165)", () => {
       .filter((tag) => /size="icon(?:-sm)?"/.test(tag.attrs) && !/ariaLabel=/.test(tag.attrs))
       .map((tag) => `${tag.where}:${tag.line}`)
     expect(iconConfirm).toEqual([])
+  })
+
+  it("каждая шапка колонки объявлена через scope", () => {
+    // Без scope экранный читатель связывает ячейку `<td>` только с позицией в
+    // сетке: заголовок «Сумма» не произносится, и таблица счёта превращается в
+    // поток чисел. `scope` — единственный способ сказать это разметкой.
+    const unscoped = tableHeads
+      .filter((tag) => !/\bscope=/.test(tag.attrs))
+      .map((tag) => `${tag.where}:${tag.line}`)
+    expect(unscoped).toEqual([])
   })
 })

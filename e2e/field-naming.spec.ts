@@ -33,6 +33,9 @@ import { expect, test, type Page } from "@playwright/test"
 type State = { open?: string; ids: string[] }
 type Surface = { path: string; states: State[] }
 
+/** Надпись сделки из scripts/seed-demo.mjs — якорь для замера карточки. */
+const DEMO_DEAL = "Демо-сайт для «Ромашка»"
+
 /** id берутся из исходников: `<SelectTrigger … id="…">` соответствующего файла. */
 const SURFACES: Surface[] = [
   { path: "/dashboard", states: [{ ids: [] }] },
@@ -82,8 +85,10 @@ const SURFACES: Surface[] = [
   },
   { path: "/companies", states: [{ open: "Добавить компанию", ids: [] }] },
   { path: "/activities", states: [{ open: "Добавить активность", ids: ["type"] }] },
-  // lead-status-0 виден только ADMIN/MANAGER (canWrite); e2e-профиль — ADMIN,
-  // демо-лид кладёт seed-demo (один лид ⇒ ровно один переключатель статуса).
+  // lead-status-0 виден только ADMIN/MANAGER (canWrite); e2e-профиль — ADMIN.
+  // Индекс 0 — самая свежая заявка по createdAt; что хоть одна строка на экране
+  // есть всегда, гарантирует a11y-анкер из seed-demo: демо-лид crm в своём прогоне
+  // доводит до CONVERTED, и без анкера этот id зависел бы от порядка спеков.
   { path: "/leads", states: [{ ids: ["lead-status-0"] }] },
 ]
 
@@ -185,10 +190,24 @@ test.describe("Каждый видимый select привязан к подпи
 
   test("карточка сделки", async ({ page }) => {
     await page.goto("/deals")
-    const link = page.locator('a[href^="/deals/"]').first()
-    await expect(link).toBeVisible()
+    // Якорь по надписи эталонной сделки из scripts/seed-demo.mjs, а не `.first()`:
+    // список отсортирован по createdAt desc, поэтому первой лежит самая свежая
+    // строка — сделка одного из пишущих проектов (crm/fields/destructive), которую
+    // тот сейчас и удалит. Замер падал на ветке «Сделка не найдена» (подпись
+    // «нет кнопки „Редактировать“»), где полей формы нет вовсе. Тот же класс, что
+    // починен в a11y-спеке; в стресс-прогоне `--repeat-each=2` он красный стабильно.
+    const link = page
+      .locator('a[href^="/deals/"]')
+      .filter({ hasText: DEMO_DEAL })
+      .first()
+    await expect(link, `/deals: карточки «${DEMO_DEAL}» нет — семя не накатано?`).toBeVisible()
+    const href = await link.getAttribute("href")
     await link.click()
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+    // URL, а не только заголовок: h1 виден и на уходящем списке «Сделки», поэтому
+    // проверка заголовка без подтверждения навигации пропускает кадр до загрузки детали.
+    // Без `^` — toHaveURL сопоставляет регулярку со всем адресом вместе с origin.
+    await expect(page).toHaveURL(new RegExp(`${href}$`))
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(DEMO_DEAL)
     const seen = new Set<string>()
     await walkStates(page, DEAL_CARD, seen)
     expect(CARD_IDS.filter((id) => !seen.has(id))).toEqual([])

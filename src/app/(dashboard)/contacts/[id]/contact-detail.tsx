@@ -6,6 +6,7 @@ import { ArrowLeft, Building2, Mail, Phone, Pencil, Plus, Send, User as UserIcon
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
+import { DetailSkeleton } from "@/components/detail-skeleton"
 import type { RouterOutputs } from "@/server/routers/_app"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
@@ -76,7 +77,7 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
   })
 
   if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка контакта...</div>
+    return <DetailSkeleton caption="Загружается контакт" />
   }
 
   // Сбой запроса иначе попадает в ветку «не найдён» и убеждает, что контакта нет.

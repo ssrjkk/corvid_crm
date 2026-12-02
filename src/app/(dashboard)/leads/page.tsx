@@ -308,10 +308,14 @@ function LeadCard({
                 variant="outline"
                 onClick={onConvert}
                 disabled={converting}
-                aria-label={`Конвертировать заявку ${title} в контакт и сделку`}
               >
                 <UserPlus className="h-3.5 w-3.5" aria-hidden />
                 В сделку
+                {/* Доступное имя строится из содержимого, а не из aria-label: имя
+                    «Конвертировать заявку …» не содержит видимого «В сделку» — это
+                    нарушение WCAG 2.5.3 (serious), и axe ловит его на живом экране:
+                    скан /leads в e2e/a11y.spec.ts опирается на seeded-анкер. */}
+                <span className="sr-only"> — заявку «{title}» в контакт и сделку</span>
               </Button>
             )}
           </div>

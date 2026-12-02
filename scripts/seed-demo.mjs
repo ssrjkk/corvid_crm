@@ -95,27 +95,116 @@ async function main() {
   }
 
   let demoDealId
+  // Компания и контакт сеются ДО сделки, чтобы демо-сделка была связана с ними:
+  // без строк в этих таблицах /companies, /contacts и /projects на свежей базе
+  // пусты, и a11y-прогон карточек (e2e/a11y.spec.ts) нечего было бы открывать —
+  // он падал на ожидании ссылки, а не на нарушении.
+  let demoCompanyId
+  const companyCount = db.prepare("SELECT COUNT(*) AS c FROM Company").get().c
+  if (companyCount === 0) {
+    demoCompanyId = genId()
+    db.prepare(
+      "INSERT INTO Company (id, name, email, phone, website, address, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(
+      demoCompanyId,
+      "Кофейня «Ромашка»",
+      "hello@romashka.example",
+      "+7 843 200-11-22",
+      "romashka.example",
+      "Казань, ул. Баумана, 44",
+      "Сеть кофеен: нужен сайт, который принимает заявки на кейтеринг.",
+      now(),
+      now()
+    )
+    console.log("created: демо-компания")
+  } else {
+    demoCompanyId = db.prepare("SELECT id FROM Company ORDER BY createdAt ASC LIMIT 1").get()?.id
+  }
+
+  let demoContactId
+  const contactCount = db.prepare("SELECT COUNT(*) AS c FROM Contact").get().c
+  if (contactCount === 0) {
+    demoContactId = genId()
+    db.prepare(
+      "INSERT INTO Contact (id, firstName, lastName, email, phone, position, companyId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(
+      demoContactId,
+      "Вера",
+      "Холодова",
+      "vera@romashka.example",
+      "+7 917 000-22-33",
+      "Управляющая",
+      demoCompanyId ?? null,
+      now(),
+      now()
+    )
+    console.log("created: демо-контакт")
+  } else {
+    demoContactId = db.prepare("SELECT id FROM Contact ORDER BY createdAt ASC LIMIT 1").get()?.id
+  }
+
   const dealCount = db.prepare("SELECT COUNT(*) AS c FROM Deal").get().c
   if (dealCount === 0 && firstStageId) {
     demoDealId = genId()
     db.prepare(
-      "INSERT INTO Deal (id, title, value, currency, status, stageId, ownerId, createdAt, updatedAt) VALUES (?, ?, ?, 'RUB', 'OPEN', ?, ?, ?, ?)"
-    ).run(demoDealId, "Демо-сайт для «Ромашка»", 150000, firstStageId, adminUserId, now(), now())
+      "INSERT INTO Deal (id, title, value, currency, status, stageId, companyId, contactId, ownerId, createdAt, updatedAt) VALUES (?, ?, ?, 'RUB', 'OPEN', ?, ?, ?, ?, ?, ?)"
+    ).run(
+      demoDealId,
+      "Демо-сайт для «Ромашка»",
+      150000,
+      firstStageId,
+      demoCompanyId ?? null,
+      demoContactId ?? null,
+      adminUserId,
+      now(),
+      now()
+    )
     console.log("created: демо-сделка")
+  } else {
+    demoDealId = db.prepare("SELECT id FROM Deal ORDER BY createdAt ASC LIMIT 1").get()?.id
   }
 
   const invoiceCount = db.prepare("SELECT COUNT(*) AS c FROM Invoice").get().c
   if (invoiceCount === 0) {
     const invoiceId = genId()
     db.prepare(
-      "INSERT INTO Invoice (id, number, status, issueDate, currency, note, dealId, createdAt, updatedAt) VALUES (?, 'INV-0001', 'DRAFT', ?, 'RUB', ?, ?, ?, ?)"
-    ).run(invoiceId, now(), "Демо-счёт для проверки печатной формы", demoDealId ?? null, now(), now())
+      "INSERT INTO Invoice (id, number, status, issueDate, currency, note, companyId, dealId, createdAt, updatedAt) VALUES (?, 'INV-0001', 'DRAFT', ?, 'RUB', ?, ?, ?, ?, ?)"
+    ).run(
+      invoiceId,
+      now(),
+      "Демо-счёт для проверки печатной формы",
+      demoCompanyId ?? null,
+      demoDealId ?? null,
+      now(),
+      now()
+    )
     const insertItem = db.prepare(
       "INSERT INTO InvoiceItem (id, name, qty, price, position, invoiceId) VALUES (?, ?, ?, ?, ?, ?)"
     )
     insertItem.run(genId(), "Дизайн главной страницы", 1, 30000, 0, invoiceId)
     insertItem.run(genId(), "Вёрстка и валидация", 3, 10000, 1, invoiceId)
     console.log("created: INV-0001 с двумя позициями")
+  }
+
+  // Демо-проект: /projects держит карточку записи из волны 3, и без строки в
+  // таблице её нечем проверять. dealId обязательный и unique — проект живёт
+  // ровно на одной сделке, поэтому берётся демо-сделка.
+  const projectCount = db.prepare("SELECT COUNT(*) AS c FROM Project").get().c
+  if (projectCount === 0 && demoDealId) {
+    const deadline = new Date(Date.now() + 14 * 864e5).toISOString().replace("Z", "+00:00")
+    db.prepare(
+      "INSERT INTO Project (id, name, description, status, startDate, deadline, dealId, createdAt, updatedAt) VALUES (?, ?, ?, 'PLANNING', ?, ?, ?, ?, ?)"
+    ).run(
+      genId(),
+      "Запуск сайта «Ромашка»",
+      "Дизайн, вёрстка и подключение приёма заявок к CRM.",
+      now(),
+      deadline,
+      demoDealId,
+      now(),
+      now()
+    )
+    console.log("created: демо-проект")
   }
 
   // Демо-лид: /leads раньше был пуст всегда — заявки создаёт только вебхук verso,
@@ -148,6 +237,41 @@ async function main() {
       now()
     )
     console.log("created: демо-лид")
+  }
+
+  // a11y-анкер заявки. Кнопка «В сделку» рендерится только у NEW/QUALIFIED, и без
+  // всегда живой строки в списке аудит мерил /leads наугад: в волне 3 стресс-прогон
+  // (--repeat-each=2) поймал на ней WCAG 2.5.3 (serious), а обычный зелёный прогон
+  // её просто не видел — демо-лид к моменту скана уже был конвертирован спекой crm.
+  // Отдельная строка, а не статус демо-лида: crm переводит «Ирину Соколову» через
+  // NEW→QUALIFIED→CONVERTED в каждом прогоне, поэтому покрытие поверх этой гонки
+  // не детерминировано.
+  //
+  // Вставляется по имени, а не по пустой таблице (в отличие от блока выше): заявка
+  // единственная несёт детерминизм гейта, поэтому пересоздавать её после ручной
+  // чистки — намерение. Дублирует только собственное имя, повторный запуск идемпотентен.
+  const anchorName = "Пётр Галкин"
+  const hasAnchor = db.prepare("SELECT 1 FROM Lead WHERE name = ?").get(anchorName)
+  if (!hasAnchor) {
+    db.prepare(
+      "INSERT INTO Lead (id, sourceEventId, name, email, phone, telegram, message, meta, status, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'NEW', ?, ?)"
+    ).run(
+      genId(),
+      "demo-submission-a11y",
+      anchorName,
+      "petr@galkin.demo",
+      "+7 921 555-01-77",
+      "Анкерная заявка: на неё опирается a11y-скан кнопки «В сделку».",
+      JSON.stringify({
+        formId: null,
+        formSlug: "zayavka",
+        formName: "Заявка на услугу",
+        fields: { name: anchorName, email: "petr@galkin.demo" },
+      }),
+      now(),
+      now()
+    )
+    console.log("created: a11y-анкер заявки")
   }
 
   db.close()
