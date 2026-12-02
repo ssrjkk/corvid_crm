@@ -53,7 +53,7 @@ describe("W4: дефолтный вызов отдаёт страницу, а н
   it("девять getAll отвечают одной формой {items,total,limit,offset}", async () => {
     const stage = await prisma.pipelineStage.findFirstOrThrow({ orderBy: { order: "asc" } })
     const company = await prisma.company.findFirstOrThrow()
-    const contact = await prisma.contact.create({ data: { firstName: "Анна", companyId: company.id } })
+    await prisma.contact.create({ data: { firstName: "Анна", companyId: company.id } })
     const deal = await prisma.deal.create({ data: { title: "Тендер", stageId: stage.id, companyId: company.id } })
     await prisma.task.create({ data: { title: "Договор", dealId: deal.id, dueDate: new Date("2026-12-10T12:00:00.000Z") } })
     await prisma.project.create({ data: { name: "Редизайн", dealId: deal.id, deadline: new Date("2026-12-20T12:00:00.000Z") } })

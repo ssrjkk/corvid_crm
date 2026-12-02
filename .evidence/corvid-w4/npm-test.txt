@@ -1,0 +1,101 @@
+
+> corvid_crm@0.1.0 test
+> vitest run
+
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.0 D:/httpsssrjkk.github.io/_v3/r7/forms_intake/corvid
+
+ ✓ tests/unit/custom-fields.test.ts (13 tests) 41ms
+ ✓ tests/unit/labels.test.ts (18 tests) 51ms
+ ✓ tests/server/seed-demo-idempotency.test.ts (3 tests) 3376ms
+   ✓ seed-demo: повторный запуск и честный итог (W4.4) (3)
+     ✓ первый запуск наполняет базу, а не оставляет её пустой 529ms
+     ✓ второй запуск не добавляет ни одной строки 392ms
+ ✓ tests/unit/auth-secret.test.ts (2 tests) 788ms
+   ✓ auth secret (fail-closed) (2)
+     ✓ в production без секрета падает сразу, а не раздаёт forgeable-сессии 753ms
+ ✓ tests/server/paged-lists.test.ts (14 tests) 495ms
+ ✓ tests/server/custom-fields.test.ts (20 tests) 466ms
+ ✓ tests/server/analytics.test.ts (18 tests) 475ms
+ ✓ tests/server/list-filters.test.ts (20 tests) 534ms
+ ✓ tests/server/presets.test.ts (7 tests) 378ms
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > битая подпись → 401 и ноль записей
+[webhooks/verso] отказ по подписи: Подпись не совпадает
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > отсутствующий заголовок подписи → 401
+[webhooks/verso] отказ по подписи: Заголовок x-verso-sign отсутствует
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > подпись не проходит, если тело подправили после подписи
+[webhooks/verso] отказ по подписи: Подпись не совпадает
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > кривой JSON при валидной подписи → 400
+[webhooks/verso] отказ по подписи: Заголовок x-verso-sign отсутствует
+
+stderr | tests/server/verso-webhook.test.ts > отказы (§7.7) > без VERSO_WEBHOOK_SECRET роут отказывается принимать что бы то ни было
+[webhooks/verso] VERSO_WEBHOOK_SECRET не задан — приём заявок отключён
+
+ ✓ tests/server/verso-webhook.test.ts (19 tests) 348ms
+ ✓ tests/server/invoices.test.ts (10 tests) 314ms
+ ✓ tests/server/directory.test.ts (11 tests) 345ms
+ ✓ tests/unit/doc-refs.test.ts (3 tests) 101ms
+ ✓ tests/server/leads.test.ts (18 tests) 383ms
+ ✓ tests/app/query-error-states.test.tsx (7 tests) 74ms
+ ✓ tests/app/dashboard-widgets.test.tsx (6 tests) 186ms
+ ✓ tests/unit/record-card-title-source.test.tsx (10 tests) 104ms
+ ✓ tests/server/relations.test.ts (9 tests) 495ms
+ ✓ tests/server/invoice-overdue-parity.test.ts (9 tests) 1055ms
+ ✓ tests/server/tasks.test.ts (8 tests) 610ms
+stdout | tests/server/procedure-matrix.test.ts > Матрица прав на всех процедурах appRouter > роутер перечислен целиком и непустой
+[procedure-matrix] процедур=62 queries=26 mutations=36
+
+ ✓ tests/server/procedure-matrix.test.ts (5 tests) 476ms
+ ✓ tests/unit/revenue-months.test.ts (16 tests) 170ms
+ ✓ tests/unit/docs-counters.test.ts (23 tests) 41ms
+ ✓ tests/server/pipeline.test.ts (6 tests) 313ms
+ ✓ tests/unit/charset-sanity.test.ts (2 tests) 62ms
+ ✓ tests/unit/chart-token-as-text.test.ts (3 tests) 26ms
+ ✓ tests/unit/lead-ingestion-xss-source.test.ts (3 tests) 37ms
+ ✓ tests/server/deals.test.ts (5 tests) 341ms
+ ✓ tests/unit/date-filter.test.ts (12 tests) 38ms
+ ✓ tests/server/currency.test.ts (4 tests) 297ms
+ ✓ tests/unit/date-semantics.test.ts (17 tests) 67ms
+ ✓ tests/unit/field-naming-source.test.ts (7 tests) 23ms
+ ✓ tests/server/access.test.ts (4 tests) 279ms
+ ✓ tests/server/validation.test.ts (25 tests) 265ms
+ ✓ tests/server/pipeline-init.test.ts (3 tests) 312ms
+ ✓ tests/unit/no-single-click-delete-source.test.ts (5 tests) 18ms
+ ✓ tests/unit/safe-external-href.test.ts (13 tests) 16ms
+ ✓ tests/unit/registration-gate.test.ts (4 tests) 190ms
+ ✓ tests/app/detail-skeleton-boundary.test.tsx (4 tests) 25ms
+ ✓ tests/unit/verso-payload.test.ts (19 tests) 22ms
+ ✓ tests/unit/route-boundaries.test.ts (13 tests) 28ms
+ ✓ tests/unit/status-badge.test.tsx (4 tests) 25ms
+ ✓ tests/unit/csv.test.ts (2 tests) 11ms
+ ✓ tests/unit/error-messages.test.ts (8 tests) 13ms
+ ✓ tests/unit/no-unhandled-query-errors.test.ts (3 tests) 8ms
+ ✓ tests/unit/repo-hygiene.test.ts (4 tests) 15ms
+ ✓ tests/unit/verso-signature.test.ts (13 tests) 14ms
+ ✓ tests/unit/nav-map-coverage.test.ts (5 tests) 10ms
+ ✓ tests/unit/invoice-number.test.ts (5 tests) 17ms
+ ✓ tests/unit/business-presets.test.ts (5 tests) 8ms
+ ✓ tests/unit/verso-intake-docs.test.ts (1 test) 9ms
+ ✓ tests/unit/currency.test.ts (7 tests) 28ms
+ ✓ tests/unit/csv-import.test.ts (3 tests) 10ms
+ ✓ tests/unit/db-backup.test.ts (7 tests) 15ms
+ ✓ tests/unit/permissions.test.ts (4 tests) 8ms
+ ✓ tests/unit/money.test.ts (6 tests) 8ms
+ ✓ tests/server/users.test.ts (3 tests) 24ms
+ ✓ tests/unit/csv-parse.test.ts (4 tests) 7ms
+
+ Test Files  58 passed (58)
+      Tests  502 passed (502)
+   Start at  21:33:31
+   Duration  141.22s (import 85%, tests 11%, environment 3%)
+
+     Import  165 modules were evaluated 274 times · 108.45s total, 85% of tracked time
+             ~43.14s faster with isolate: false — shared modules are evaluated once per worker instead of once per file
+             learn more: https://vitest.dev/guide/improving-performance#test-isolation
+

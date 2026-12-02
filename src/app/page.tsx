@@ -14,7 +14,7 @@ import { Brand, BrandMark } from "@/components/layout/brand"
  */
 
 const stats = [
-  { value: "452", label: "тестов Vitest" },
+  { value: "502", label: "тестов Vitest" },
   { value: "71", label: "сценариев Playwright" },
   { value: "0", label: "serious a11y-нарушений (axe-core)" },
   { value: "0", label: "уязвимостей (npm audit, и prod)" },
