@@ -26,8 +26,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { isoDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
-type Task = RouterOutputs["tasks"]["getAll"][number]
+type Task = RouterOutputs["tasks"]["getAll"]["items"][number]
 
 /** Select не принимает пустое значение; «снято» отправляется как null. */
 const UNLINKED = "NONE"
@@ -52,12 +53,14 @@ export function TaskEditor({ task }: { task: Task }) {
   // Ошибка списка обрабатывается, а не игнорируется: без этого упавший
   // `deals.getAll` выглядел бы как «сделок нет», а сохранение молча отвязало бы
   // задачу от сделки. При ошибке поле не отправляется вовсе.
-  const { data: deals, isError: dealsFailed } = trpc.deals.getAll.useQuery(undefined, {
+  const { data: dealPage, isError: dealsFailed } = trpc.deals.getAll.useQuery(PICKER_INPUT, {
     enabled: open,
   })
-  const { data: projects, isError: projectsFailed } = trpc.projects.getAll.useQuery(undefined, {
+  const { data: projectPage, isError: projectsFailed } = trpc.projects.getAll.useQuery(PICKER_INPUT, {
     enabled: open,
   })
+  const deals = dealPage?.items ?? []
+  const projects = projectPage?.items ?? []
 
   const updateTask = trpc.tasks.update.useMutation({
     onSuccess: () => {

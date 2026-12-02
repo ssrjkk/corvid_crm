@@ -1,4 +1,4 @@
-type CsvCell = string | number | null | undefined
+export type CsvCell = string | number | null | undefined
 
 /**
  * Builds a UTF-8 CSV (semicolon separated, BOM for Excel) and triggers download.
@@ -17,11 +17,24 @@ function escapeCell(cell: CsvCell): string {
   return `"${safe.replace(/"/g, '""')}"`
 }
 
-export function downloadCsv(filename: string, rows: CsvCell[][]) {
-  const content =
+export function buildCsv(rows: CsvCell[][]): string {
+  return (
     "\uFEFF" +
     rows.map((row) => row.map(escapeCell).join(";")).join("\r\n")
+  )
+}
 
+export function downloadCsv(filename: string, rows: CsvCell[][]) {
+  saveCsvText(filename, buildCsv(rows))
+}
+
+/**
+ * Сохраняет уже собранный CSV (W4): выгрузку сделок/компаний/контактов строит
+ * сервер, потому что список на экране — страница, а в файл обязаны попасть все
+ * подходящие строки. Отдельная функция нужна затем, чтобы у клиентской и
+ * серверной выгрузки был один путь записи файла, а не два отдельных.
+ */
+export function saveCsvText(filename: string, content: string) {
   const blob = new Blob([content], { type: "text/csv;charset=utf-8;" })
   const url = URL.createObjectURL(blob)
   const link = document.createElement("a")

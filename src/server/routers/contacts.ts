@@ -9,17 +9,80 @@ import {
   customFieldValuesSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
+import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
+import { createdAtWindow } from "../filters"
+import { exportRequestSchema, instantRangeSchema, listPageSchema } from "../validation"
+import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { dayKeyInZone } from "@/lib/labels"
 import { CustomEntityType } from "@/generated/prisma/client"
+import type { Prisma } from "@/generated/prisma/client"
+
+const contactsFilterSchema = instantRangeSchema.extend({ companyId: z.string().optional() })
+
+const contactsListSchema = listPageSchema.merge(contactsFilterSchema)
+
+/** Выгрузка делит предикат со списком (W4). */
+const contactsExportSchema = contactsFilterSchema.merge(exportRequestSchema)
+
+function contactsWhere(
+  input: z.infer<typeof contactsFilterSchema> | undefined,
+): Prisma.ContactWhereInput {
+  const createdAt = createdAtWindow(input ?? {})
+  return {
+    // «Все компании» приходит как отсутствие поля, а не как пустая строка.
+    ...(input?.companyId ? { companyId: input.companyId } : {}),
+    ...(createdAt ? { createdAt } : {}),
+  }
+}
 
 export const contactsRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.contact.findMany({
-      include: {
-        company: true,
-        _count: { select: { deals: true, activities: true } },
-      },
-      orderBy: { createdAt: "desc" },
+  getAll: authedProcedure.input(contactsListSchema.optional()).query(async ({ input }) => {
+    const where = contactsWhere(input)
+    return listPage(
+      input,
+      (page) =>
+        prisma.contact.findMany({
+          where,
+          include: {
+            company: true,
+            _count: { select: { deals: true, activities: true } },
+          },
+          orderBy: { createdAt: "desc" },
+          take: page.take,
+          skip: page.skip,
+        }),
+      () => prisma.contact.count({ where }),
+    )
+  }),
+
+  /** CSV контактов (W4): все подходящие строки, а не экран, + кастомные поля. */
+  exportCsv: authedProcedure.input(contactsExportSchema.optional()).query(async ({ input }) => {
+    const where = contactsWhere(input)
+    const zone = input?.timeZone ?? "UTC"
+    const [contacts, total] = await Promise.all([
+      prisma.contact.findMany({
+        where,
+        include: { company: true },
+        orderBy: { createdAt: "desc" },
+        take: EXPORT_ROW_MAX,
+      }),
+      prisma.contact.count({ where }),
+    ])
+    const { header, rows } = await withCustomFieldColumns({
+      entityType: CustomEntityType.CONTACT,
+      records: contacts,
+      header: ["Имя", "Фамилия", "Email", "Телефон", "Должность", "Компания", "Добавлен"],
+      rows: contacts.map((contact) => [
+        contact.firstName,
+        contact.lastName ?? "",
+        contact.email ?? "",
+        contact.phone ?? "",
+        contact.position ?? "",
+        contact.company?.name ?? "",
+        dayKeyInZone(contact.createdAt, zone),
+      ]),
     })
+    return buildExport({ filename: "contacts.csv", header, rows, total })
   }),
 
   getById: authedProcedure

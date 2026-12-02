@@ -75,9 +75,9 @@ describe("contacts.delete — только ADMIN", () => {
 
 describe("activities.getAll + delete", () => {
   it("лента читается любым залогиненным и отсортирована от новых к старым", async () => {
-    const list = await viewer.activities.getAll()
-    expect(list.length).toBeGreaterThanOrEqual(2)
-    const times = list.map((a) => new Date(a.createdAt).getTime())
+    const page = await viewer.activities.getAll()
+    expect(page.items.length).toBeGreaterThanOrEqual(2)
+    const times = page.items.map((a) => new Date(a.createdAt).getTime())
     expect(times).toEqual([...times].sort((a, b) => b - a))
   })
 
@@ -103,8 +103,8 @@ describe("projects.getAll / getById / update (даты)", () => {
     projectId = project.id
     await admin.tasks.create({ title: "Задача проекта", projectId: project.id, dealId: deal2.id })
 
-    const list = await viewer.projects.getAll()
-    const mine = list.find((p) => p.id === projectId)
+    const page = await viewer.projects.getAll()
+    const mine = page.items.find((p) => p.id === projectId)
     expect(mine?._count.tasks).toBe(1)
 
     const found = await admin.projects.getById({ id: projectId })

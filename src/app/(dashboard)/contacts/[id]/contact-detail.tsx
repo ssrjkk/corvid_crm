@@ -44,9 +44,10 @@ import { activityTypeLabels, formatDate, formatMoney } from "@/lib/labels"
 import { formatCustomValue } from "@/lib/custom-fields"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
 type Contact = NonNullable<RouterOutputs["contacts"]["getById"]>
-type Company = RouterOutputs["companies"]["getAll"][number]
+type Company = RouterOutputs["companies"]["getAll"]["items"][number]
 
 // Бейдж статуса — единый <StatusBadge kind="deal"> (семантика в @/lib/labels.ts).
 
@@ -54,7 +55,8 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
   const { data: contact, isLoading, isError, refetch } = trpc.contacts.getById.useQuery({ id: contactId })
-  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
+  const { data: companyPage, isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery(PICKER_INPUT)
+  const companies = companyPage?.items ?? []
   const failedLookups = companiesFailed ? ["компании"] : []
 
   const [noteOpen, setNoteOpen] = useState(false)

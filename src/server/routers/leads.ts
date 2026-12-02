@@ -2,8 +2,10 @@ import { z } from "zod"
 import { TRPCError } from "@trpc/server"
 import { router, authedProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
+import { listPage } from "../list-query"
 import {
   LIMITS,
+  listPageSchema,
   emailSchema,
   optionalText,
   phoneSchema,
@@ -51,11 +53,18 @@ function leadDisplayName(lead: { name: string | null; email: string | null }): s
 }
 
 export const leadsRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.lead.findMany({
-      include: { contact: true, deal: true },
-      orderBy: { createdAt: "desc" },
-    })
+  getAll: authedProcedure.input(listPageSchema.optional()).query(async ({ input }) => {
+    return listPage(
+      input,
+      (page) =>
+        prisma.lead.findMany({
+          include: { contact: true, deal: true },
+          orderBy: { createdAt: "desc" },
+          take: page.take,
+          skip: page.skip,
+        }),
+      () => prisma.lead.count(),
+    )
   }),
 
   setStatus: authedProcedure

@@ -7,9 +7,11 @@ import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
 import { usePermissions } from "@/lib/use-permissions"
-import { formatDateOnly, formatMoney, isPastDateOnly } from "@/lib/labels"
-import { sumByCurrency } from "@/lib/currency"
+import { formatDateOnly, formatMoney, isPastDateOnly, isoLocalDay } from "@/lib/labels"
+import type { CurrencyTotal } from "@/lib/currency"
 import { invoiceTotal } from "@/lib/money"
+import { LIST_PAGE_DEFAULT, PICKER_INPUT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
 import { StatusBadge } from "@/components/status-badge"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { Button } from "@/components/ui/button"
@@ -26,6 +28,14 @@ type ItemDraft = { name: string; qty: string; price: string }
 
 const emptyItem: ItemDraft = { name: "", qty: "1", price: "" }
 
+/**
+ * Пока сводка не приехала (или запрос упал), карточка показывает прочерк, а не
+ «0 ₽»: ноль — это ответ «счетов нет», а не «данных ещё нет».
+ */
+function PendingMoney() {
+  return <div className="text-2xl font-bold tabular-nums text-muted-foreground">—</div>
+}
+
 function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
   const [open, setOpen] = useState(false)
   const [companyId, setCompanyId] = useState("none")
@@ -36,9 +46,17 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
   const [note, setNote] = useState("")
   const [items, setItems] = useState<ItemDraft[]>([{ ...emptyItem }])
 
-  const { data: companies = [], isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery()
-  const { data: contacts = [], isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery()
-  const { data: deals = [], isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery()
+  // Справочники диалога берутся потолком пикера (W4): полный Company/Contact/Deal
+  // массив в бандл страницы не кладут ни один из трёх запросов.
+  const { data: companyPage, isError: companiesFailed, refetch: refetchCompanies } =
+    trpc.companies.getAll.useQuery(PICKER_INPUT)
+  const { data: contactPage, isError: contactsFailed, refetch: refetchContacts } =
+    trpc.contacts.getAll.useQuery(PICKER_INPUT)
+  const { data: dealPage, isError: dealsFailed, refetch: refetchDeals } =
+    trpc.deals.getAll.useQuery(PICKER_INPUT)
+  const companies = companyPage?.items ?? []
+  const contacts = contactPage?.items ?? []
+  const deals = dealPage?.items ?? []
   // Select-ы диалога пустые и при «нет данных», и при сбое запроса — второе
   // надо отличать: без привязки счёт создастся кривым, а подсказки не будет.
   const failedLookups = [
@@ -47,9 +65,10 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
     dealsFailed ? "сделки" : null,
   ].filter((value): value is string => value !== null)
 
-  const total = items.reduce(
-    (sum, item) => sum + (Number(item.qty) || 0) * (Number(item.price) || 0),
-    0
+  // Живая сумма черновика — из той же арифметики, что и сохранённый итог (W4):
+  // «Итого» в диалоге и «Итого» в списке обязаны сходиться до копейки.
+  const total = invoiceTotal(
+    items.map((item) => ({ qty: Number(item.qty) || 0, price: Number(item.price) || 0 })),
   )
 
   const create = trpc.invoices.create.useMutation({
@@ -257,20 +276,12 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
 
 export default function InvoicesPage() {
   const { canDelete } = usePermissions()
-  const { data: invoices, isLoading, isError, refetch } = trpc.invoices.getAll.useQuery()
-  const updateStatus = trpc.invoices.updateStatus.useMutation({
-    onSuccess: () => {
-      refetch()
-      toast.success("Статус счёта обновлён")
-    },
-    onError: (error) => toast.error(error.message),
-  })
-  const remove = trpc.invoices.delete.useMutation({
-    onSuccess: () => {
-      refetch()
-      toast.success("Счёт удалён")
-    },
-    onError: (error) => toast.error(error.message),
+  const [skip, setSkip] = useState(0)
+  // Список — страница (W4), сводка — по всей таблице: иначе карточка
+  // «Выставлено» считала бы только экран.
+  const { data, isLoading, isError, refetch } = trpc.invoices.getAll.useQuery({
+    take: LIST_PAGE_DEFAULT,
+    skip,
   })
 
   // Date.now() нестабилен при prerender (Next 16) — вычисляем строго после монтирования.
@@ -279,17 +290,41 @@ export default function InvoicesPage() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => setNow(Date.now()), [])
 
-  const list = invoices ?? []
+  // Просрочка считается по тому же дню, что и подсветка строки: `isPastDateOnly`
+  // истинна ровно когда канонический день счёта раньше локального дня `now`.
+  const overdueBefore = now === null ? undefined : isoLocalDay(new Date(now))
+  const {
+    data: summary,
+    isError: summaryFailed,
+    refetch: refetchSummary,
+  } = trpc.invoices.summary.useQuery(
+    overdueBefore ? { overdueBefore } : {},
+    { enabled: overdueBefore !== undefined },
+  )
+  const invoices = data?.items ?? []
+  const total = data?.total ?? 0
+  const utils = trpc.useUtils()
+  const updateStatus = trpc.invoices.updateStatus.useMutation({
+    onSuccess: () => {
+      refetch()
+      utils.invoices.summary.invalidate()
+      toast.success("Статус счёта обновлён")
+    },
+    onError: (error) => toast.error(error.message),
+  })
+  const remove = trpc.invoices.delete.useMutation({
+    onSuccess: () => {
+      refetch()
+      utils.invoices.summary.invalidate()
+      toast.success("Счёт удалён")
+    },
+    onError: (error) => toast.error(error.message),
+  })
+
   // Валюты не смешиваются (V29): сводки группируются по коду валюты,
   // основная (большая) сумма — первой строкой.
-  const totalsFor = (status: string) =>
-    sumByCurrency(
-      list
-        .filter((inv) => inv.status === status)
-        .map((inv) => ({ amount: invoiceTotal(inv.items), currency: inv.currency }))
-    )
   const moneyLines = (
-    totals: ReturnType<typeof sumByCurrency>,
+    totals: CurrencyTotal[],
     tone?: string
   ) =>
     totals.length === 0 ? (
@@ -309,13 +344,8 @@ export default function InvoicesPage() {
       ))
     )
 
-  const overdue =
-    now === null
-      ? []
-      : list.filter(
-          (inv) => inv.status === "SENT" && isPastDateOnly(inv.dueDate, new Date(now))
-        )
-
+  // Просроченных строк на экране может быть меньше, чем в карточке: карточка
+  // считает всю таблицу, экран — только эту страницу.
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -323,7 +353,14 @@ export default function InvoicesPage() {
           <h1 className="text-3xl font-bold tracking-tight">Счета</h1>
           <p className="text-muted-foreground">Выставление счетов и оплата по проектам</p>
         </div>
-        <CreateInvoiceDialog onCreated={() => refetch()} />
+        <CreateInvoiceDialog
+          onCreated={() => {
+            refetch()
+            refetchSummary()
+            // Новый счёт — на первой странице; с третьей его не видно.
+            setSkip(0)
+          }}
+        />
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
@@ -332,14 +369,16 @@ export default function InvoicesPage() {
             <CardTitle className="text-xs font-medium sm:text-sm">Выставлено</CardTitle>
             <ReceiptText className="text-muted-foreground h-4 w-4" />
           </CardHeader>
-          <CardContent>{moneyLines(totalsFor("SENT"))}</CardContent>
+          <CardContent>{summary ? moneyLines(summary.issued) : <PendingMoney />}</CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs font-medium sm:text-sm">Получено</CardTitle>
           </CardHeader>
           <CardContent>
-            {moneyLines(totalsFor("PAID"), "text-emerald-600 dark:text-emerald-400")}
+            {summary
+              ? moneyLines(summary.received, "text-emerald-600 dark:text-emerald-400")
+              : <PendingMoney />}
           </CardContent>
         </Card>
         <Card>
@@ -347,9 +386,13 @@ export default function InvoicesPage() {
             <CardTitle className="text-xs font-medium sm:text-sm">Просрочено</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold tabular-nums text-destructive">
-              {overdue.length}
-            </div>
+            {summary ? (
+              <div className="text-2xl font-bold tabular-nums text-destructive">
+                {summary.overdue}
+              </div>
+            ) : (
+              <PendingMoney />
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -357,10 +400,15 @@ export default function InvoicesPage() {
             <CardTitle className="text-xs font-medium sm:text-sm">Всего счетов</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{list.length}</div>
+            {/* Счётчик — вся подходящая выборка, а не экран (W4). */}
+            <div className="text-2xl font-bold tabular-nums">{isLoading ? "—" : total}</div>
           </CardContent>
         </Card>
       </div>
+
+      {summaryFailed && (
+        <QueryError subject="сводка счетов" onRetry={refetchSummary} />
+      )}
 
       <Card>
         <CardContent className="pt-6">
@@ -368,14 +416,13 @@ export default function InvoicesPage() {
             <p className="text-sm text-muted-foreground">Загрузка счетов…</p>
           ) : isError ? (
             <QueryError subject="счета" onRetry={refetch} />
-          ) : list.length === 0 ? (
+          ) : invoices.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               Счетов пока нет — создайте первый счёт кнопкой «Новый счёт»
             </p>
           ) : (
             <div className="space-y-2">
-              {list.map((inv) => {
-                const total = invoiceTotal(inv.items)
+              {invoices.map((inv) => {
                 const isOverdue =
                   now !== null &&
                   inv.status === "SENT" &&
@@ -397,7 +444,9 @@ export default function InvoicesPage() {
                         {inv.dueDate ? ` · до ${formatDateOnly(inv.dueDate)}` : ""}
                       </div>
                     </div>
-                    <div className="text-right font-semibold tabular-nums">{formatMoney(total, inv.currency)}</div>
+                    <div className="text-right font-semibold tabular-nums">
+                      {formatMoney(inv.total, inv.currency)}
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge kind="invoice" status={inv.status} />
                       {inv.status !== "SENT" && inv.status !== "PAID" && (
@@ -427,6 +476,7 @@ export default function InvoicesPage() {
                   </div>
                 )
               })}
+              <ListPagination label="счетов" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
             </div>
           )}
         </CardContent>

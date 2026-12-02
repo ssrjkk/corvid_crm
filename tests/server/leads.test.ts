@@ -35,9 +35,13 @@ describe("leads.getAll", () => {
   it("возвращает лиды со связями, новые первыми", async () => {
     const caller = makeCaller("ADMIN")
     await seedLead()
-    const list = await caller.leads.getAll()
-    expect(list.length).toBeGreaterThan(0)
-    const found = list.find((l) => l.name === "Ирина Соколова")
+    const page = await caller.leads.getAll()
+    // W4: `getAll` отдаёт страницу, а не весь массив; `total` — по всей таблице,
+    // иначе счётчик на экране соврал бы над обрезанным списком.
+    expect(page.items.length).toBeGreaterThan(0)
+    expect(page.total).toBe(await prisma.lead.count())
+    expect(page.items.length).toBeLessThanOrEqual(page.limit)
+    const found = page.items.find((l) => l.name === "Ирина Соколова")
     expect(found?.deal?.title).toBe("Сделка из лида")
     expect(found?.deal).toBeTruthy()
     expect(found?.contact).toBeNull()
@@ -45,8 +49,8 @@ describe("leads.getAll", () => {
 
   it("VIEWER читает список (это query, не mutation)", async () => {
     const caller = makeCaller("VIEWER")
-    const list = await caller.leads.getAll()
-    expect(Array.isArray(list)).toBe(true)
+    const page = await caller.leads.getAll()
+    expect(Array.isArray(page.items)).toBe(true)
   })
 })
 
@@ -106,8 +110,8 @@ describe("leads.create", () => {
     })
     expect(lead.status).toBe("NEW")
     expect(lead.sourceEventId).toBeNull()
-    const list = await caller.leads.getAll()
-    expect(list.find((l) => l.id === lead.id)?.name).toBe("Пётр Первый")
+    const page = await caller.leads.getAll()
+    expect(page.items.find((l) => l.id === lead.id)?.name).toBe("Пётр Первый")
   })
 
   it("пустая форма отклоняется и не пишет строку", async () => {

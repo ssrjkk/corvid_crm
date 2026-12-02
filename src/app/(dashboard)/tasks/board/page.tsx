@@ -26,8 +26,9 @@ import { GripVertical } from "lucide-react"
 import { TaskEditor } from "@/components/task-editor"
 import { formatDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
 import { usePermissions } from "@/lib/use-permissions"
+import { PICKER_INPUT } from "@/lib/list-limits"
 
-type Task = RouterOutputs["tasks"]["getAll"][number]
+type Task = RouterOutputs["tasks"]["getAll"]["items"][number]
 type TaskStatus = Task["status"]
 
 const columns: { id: TaskStatus; title: string; accent: string }[] = [
@@ -159,20 +160,24 @@ function TaskColumn({
 export default function TasksBoardPage() {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: tasks, isLoading, isError, refetch } = trpc.tasks.getAll.useQuery()
+  // Доска берёт полную страницу задач (W4). Ключ запроса — один объект на
+  // всю волну оптимистичного обновления: `setData(undefined, …)` писал бы в
+  // кэш другого ключа, и перетаскивание «откатывалось» бы при ре-фетче.
+  const { data: taskPage, isLoading, isError, refetch } = trpc.tasks.getAll.useQuery(PICKER_INPUT)
+  const tasks = taskPage?.items
 
   const updateStatus = trpc.tasks.updateStatus.useMutation({
     onMutate: async ({ id, status }) => {
-      await utils.tasks.getAll.cancel()
-      const previous = utils.tasks.getAll.getData()
-      utils.tasks.getAll.setData(undefined, (old) =>
-        old?.map((task) => (task.id === id ? { ...task, status } : task))
+      await utils.tasks.getAll.cancel(PICKER_INPUT)
+      const previous = utils.tasks.getAll.getData(PICKER_INPUT)
+      utils.tasks.getAll.setData(PICKER_INPUT, (old) =>
+        old ? { ...old, items: old.items.map((task) => (task.id === id ? { ...task, status } : task)) } : old
       )
       return { previous }
     },
     onError: (error, _variables, context) => {
       if (context?.previous) {
-        utils.tasks.getAll.setData(undefined, context.previous)
+        utils.tasks.getAll.setData(PICKER_INPUT, context.previous)
       }
       toast.error(error.message)
     },

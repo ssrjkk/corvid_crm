@@ -18,6 +18,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { RecordCardTitle } from "@/components/record-card-title"
+import { ListPagination } from "@/components/list-pagination"
+import { LIST_PAGE_DEFAULT } from "@/lib/list-limits"
 import { StatusBadge } from "@/components/status-badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Inbox, Mail, Phone, Plus, Send, Handshake, User, UserPlus } from "lucide-react"
@@ -28,7 +30,7 @@ import { leadStatusLabels } from "@/lib/labels"
 import { usePermissions } from "@/lib/use-permissions"
 import type { RouterOutputs } from "@/server/routers/_app"
 
-type Lead = RouterOutputs["leads"]["getAll"][number]
+type Lead = RouterOutputs["leads"]["getAll"]["items"][number]
 
 /**
  * Заявки из verso. До этой страницы лид существовал только в базе: вебхук его
@@ -82,7 +84,15 @@ function telHref(value: string | null): string | null {
 export default function LeadsPage() {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
-  const { data: leads, isLoading, isError, refetch } = trpc.leads.getAll.useQuery()
+  const [skip, setSkip] = useState(0)
+  // Входящий поток растёт без предела, поэтому страница ограничена явно (W4),
+  // а счётчик показывает все подходящие заявки, а не экран.
+  const { data, isLoading, isError, refetch } = trpc.leads.getAll.useQuery({
+    take: LIST_PAGE_DEFAULT,
+    skip,
+  })
+  const leads = data?.items ?? []
+  const total = data?.total ?? 0
   const [intakeOpen, setIntakeOpen] = useState(false)
   const [draft, setDraft] = useState({ name: "", email: "", phone: "", telegram: "", message: "" })
   const setStatus = trpc.leads.setStatus.useMutation({
@@ -97,6 +107,8 @@ export default function LeadsPage() {
   const createLead = trpc.leads.create.useMutation({
     onSuccess: () => {
       utils.leads.getAll.invalidate()
+      // Новая заявка — на первой странице; с третьей её не видно.
+      setSkip(0)
       setIntakeOpen(false)
       setDraft({ name: "", email: "", phone: "", telegram: "", message: "" })
       toast.success("Заявка добавлена")
@@ -210,7 +222,7 @@ export default function LeadsPage() {
         <QueryError subject="заявки" onRetry={refetch} />
       ) : (
         <div className="space-y-3">
-          {leads?.length === 0 && (
+          {leads.length === 0 && (
             <div className="space-y-3 py-6 text-center">
               <p className="text-sm text-muted-foreground">
                 Заявок пока нет — они появятся, когда verso доставит первую заявку
@@ -223,7 +235,7 @@ export default function LeadsPage() {
               )}
             </div>
           )}
-          {leads?.map((lead, index) => (
+          {leads.map((lead, index) => (
             <LeadCard
               key={lead.id}
               lead={lead}
@@ -235,6 +247,7 @@ export default function LeadsPage() {
               onConvert={() => convertLead.mutate({ id: lead.id })}
             />
           ))}
+          <ListPagination label="заявок" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
         </div>
       )}
     </div>

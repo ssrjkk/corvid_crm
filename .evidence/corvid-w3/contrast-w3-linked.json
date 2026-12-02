@@ -1,0 +1,236 @@
+{
+  "light": {
+    "dashboard": {
+      "label": "Дашборд",
+      "url": "http://localhost:3100/dashboard",
+      "measured": 54,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Дашборд"
+    },
+    "calendar": {
+      "label": "Календарь",
+      "url": "http://localhost:3100/calendar",
+      "measured": 73,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Календарь"
+    },
+    "deal": {
+      "label": "Демо-сайт для «Ромашка»",
+      "url": "http://localhost:3100/deals/6afc9af3992b42f9b0c52a67fe7a65c8",
+      "measured": 54,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Демо-сайт для «Ромашка»"
+    },
+    "contact": {
+      "label": "Вера Холодова",
+      "url": "http://localhost:3100/contacts/6c3a4cffc68e4dbab448352193cd91c0",
+      "measured": 48,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Вера Холодова"
+    },
+    "company": {
+      "label": "Кофейня «Ромашка»",
+      "url": "http://localhost:3100/companies/f97ea76aac6b4ad3af75171d029715aa",
+      "measured": 54,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Кофейня «Ромашка»"
+    },
+    "project": {
+      "label": "Запуск сайта «Ромашка»",
+      "url": "http://localhost:3100/projects/99d91423950e4e8ab7eb7a6beb78e5c4",
+      "measured": 57,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Запуск сайта «Ромашка»"
+    },
+    "invoice": {
+      "label": "Счёт INV-0001",
+      "url": "http://localhost:3100/invoices/9bfd63aefcf04f23a644788cd96eed39",
+      "measured": 60,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Счёт INV-0001"
+    },
+    "skeleton": {
+      "caption": true,
+      "skeletonCount": 23,
+      "buttons": 0
+    },
+    "boundary": {
+      "label": "Не удалось открыть раздел «Счета»",
+      "url": "http://localhost:3100/invoices/9bfd63aefcf04f23a644788cd96eed39",
+      "measured": 26,
+      "min": 4.7,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.7
+      },
+      "fails": [],
+      "heading": "Не удалось открыть раздел «Счета»",
+      "retryVisible": true,
+      "afterRetry": {
+        "heading": "Не удалось открыть раздел «Счета»",
+        "trpcRequests": 0
+      },
+      "afterReload": "Счёт INV-0001"
+    }
+  },
+  "dark": {
+    "dashboard": {
+      "label": "Дашборд",
+      "url": "http://localhost:3100/dashboard",
+      "measured": 54,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Дашборд"
+    },
+    "calendar": {
+      "label": "Календарь",
+      "url": "http://localhost:3100/calendar",
+      "measured": 73,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Календарь"
+    },
+    "deal": {
+      "label": "Демо-сайт для «Ромашка»",
+      "url": "http://localhost:3100/deals/6afc9af3992b42f9b0c52a67fe7a65c8",
+      "measured": 54,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Демо-сайт для «Ромашка»"
+    },
+    "contact": {
+      "label": "Вера Холодова",
+      "url": "http://localhost:3100/contacts/6c3a4cffc68e4dbab448352193cd91c0",
+      "measured": 48,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Вера Холодова"
+    },
+    "company": {
+      "label": "Кофейня «Ромашка»",
+      "url": "http://localhost:3100/companies/f97ea76aac6b4ad3af75171d029715aa",
+      "measured": 54,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Кофейня «Ромашка»"
+    },
+    "project": {
+      "label": "Запуск сайта «Ромашка»",
+      "url": "http://localhost:3100/projects/99d91423950e4e8ab7eb7a6beb78e5c4",
+      "measured": 57,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Запуск сайта «Ромашка»"
+    },
+    "invoice": {
+      "label": "Счёт INV-0001",
+      "url": "http://localhost:3100/invoices/9bfd63aefcf04f23a644788cd96eed39",
+      "measured": 60,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Счёт INV-0001"
+    },
+    "skeleton": {
+      "caption": true,
+      "skeletonCount": 23,
+      "buttons": 0
+    },
+    "boundary": {
+      "label": "Не удалось открыть раздел «Счета»",
+      "url": "http://localhost:3100/invoices/9bfd63aefcf04f23a644788cd96eed39",
+      "measured": 26,
+      "min": 4.8,
+      "minPair": {
+        "text": "Обзор",
+        "size": 12,
+        "ratio": 4.8
+      },
+      "fails": [],
+      "heading": "Не удалось открыть раздел «Счета»",
+      "retryVisible": true,
+      "afterRetry": {
+        "heading": "Не удалось открыть раздел «Счета»",
+        "trpcRequests": 0
+      },
+      "afterReload": "Счёт INV-0001"
+    }
+  }
+}

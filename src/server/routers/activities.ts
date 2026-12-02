@@ -2,18 +2,26 @@ import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { ActivityType } from "@/generated/prisma/client"
-import { LIMITS, optionalText, requiredText } from "../validation"
+import { LIMITS, listPageSchema, optionalText, requiredText } from "../validation"
+import { listPage } from "../list-query"
 
 export const activitiesRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.activity.findMany({
-      include: {
-        deal: true,
-        contact: true,
-        user: true,
-      },
-      orderBy: { createdAt: "desc" },
-    })
+  getAll: authedProcedure.input(listPageSchema.optional()).query(async ({ input }) => {
+    return listPage(
+      input,
+      (page) =>
+        prisma.activity.findMany({
+          include: {
+            deal: true,
+            contact: true,
+            user: true,
+          },
+          orderBy: { createdAt: "desc" },
+          take: page.take,
+          skip: page.skip,
+        }),
+      () => prisma.activity.count(),
+    )
   }),
 
   create: authedProcedure

@@ -2,21 +2,89 @@ import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { ProjectStatus } from "@/generated/prisma/client"
+import type { Prisma } from "@/generated/prisma/client"
+import { buildExport, listPage } from "../list-query"
+import { utcDayWindow } from "../filters"
+import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { dayKeyInZone, isoDateOnly, projectStatusLabels } from "@/lib/labels"
 import {
+  exportRequestSchema,
+  isoDaySchema,
+  listPageSchema,
   optionalNullableDateStringSchema,
   optionalDateStringSchema,
   optionalText,
   requiredText,
 } from "../validation"
 
+const projectsFilterSchema = z.object({
+  status: z.nativeEnum(ProjectStatus).optional(),
+  deadlineFrom: isoDaySchema.optional(),
+  deadlineTo: isoDaySchema.optional(),
+})
+
+const projectsListSchema = listPageSchema.merge(projectsFilterSchema)
+
+/** Выгрузка делит предикат со списком (W4): строки за фильтрами, а не экран. */
+const projectsExportSchema = projectsFilterSchema.merge(exportRequestSchema)
+
+function projectsWhere(
+  input: z.infer<typeof projectsFilterSchema> | undefined,
+): Prisma.ProjectWhereInput {
+  const deadline = utcDayWindow(input?.deadlineFrom, input?.deadlineTo)
+  return {
+    ...(input?.status ? { status: input.status } : {}),
+    ...(deadline ? { deadline: { not: null, ...deadline } } : {}),
+  }
+}
+
 export const projectsRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.project.findMany({
-      include: {
-        deal: true,
-        _count: { select: { tasks: true } },
-      },
-      orderBy: { createdAt: "desc" },
+  getAll: authedProcedure.input(projectsListSchema.optional()).query(async ({ input }) => {
+    const where = projectsWhere(input)
+    return listPage(
+      input,
+      (page) =>
+        prisma.project.findMany({
+          where,
+          include: {
+            deal: true,
+            _count: { select: { tasks: true } },
+          },
+          orderBy: { createdAt: "desc" },
+          take: page.take,
+          skip: page.skip,
+        }),
+      () => prisma.project.count({ where }),
+    )
+  }),
+
+  /** CSV проектов (W4): вся выборка за фильтрами, колонки совпадают с экраном. */
+  exportCsv: authedProcedure.input(projectsExportSchema.optional()).query(async ({ input }) => {
+    const where = projectsWhere(input)
+    const zone = input?.timeZone ?? "UTC"
+    const [projects, total] = await Promise.all([
+      prisma.project.findMany({
+        where,
+        include: { deal: true, _count: { select: { tasks: true } } },
+        orderBy: { createdAt: "desc" },
+        take: EXPORT_ROW_MAX,
+      }),
+      prisma.project.count({ where }),
+    ])
+    return buildExport({
+      filename: "projects.csv",
+      header: ["Название", "Статус", "Сделка", "Старт", "Дедлайн", "Задач", "Создан"],
+      rows: projects.map((project) => [
+        project.name,
+        projectStatusLabels[project.status] ?? project.status,
+        project.deal?.title ?? "",
+        isoDateOnly(project.startDate),
+        isoDateOnly(project.deadline),
+        project._count?.tasks ?? 0,
+        // «Создан» — экранный день зрителя, а не гринвичский (дефект W2).
+        dayKeyInZone(project.createdAt, zone),
+      ]),
+      total,
     })
   }),
 

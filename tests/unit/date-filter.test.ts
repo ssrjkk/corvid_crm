@@ -93,7 +93,7 @@ describe("фильтр по дням совпадает с экраном", () =
  * Плюс позитивное требование: файл с фильтром по дням обязан звать dayInRange —
  * иначе новая страница молча вернётся к мгновенным сравнениям.
  */
-describe("гейт: границы дня считает только dayInRange", () => {
+describe("гейт: границы дня считает только общий helper", () => {
   const APP_DIR = path.resolve(process.cwd(), "src/app")
 
   function tsxFiles(dir: string): string[] {
@@ -133,12 +133,17 @@ describe("гейт: границы дня считает только dayInRange
     expect(offenders).toEqual([])
   })
 
-  it("каждая страница с фильтром по дням зовёт dayInRange", () => {
+  it("каждая страница с фильтром по дням зовёт общий счётчик границ", () => {
     const filterPages = files.filter((file) => /const \[dateFrom,/.test(readFileSync(file, "utf8")))
     // Три страницы были и до W4 — если появится четвёртая, гейт обязан её увидеть.
     expect(filterPages.length).toBeGreaterThanOrEqual(3)
+    // W4: фильтр переехал на сервер, и граница суток теперь живёт в `localDayBounds`
+    // (её забирает `createdAtWindow` в src/server/filters.ts). Разрешены ровно два
+    // общих источника — `dayInRange` для клиентского среза и `localDayBounds` для
+    // окна-запроса; `banned` выше не даёт заводить третий, ручной.
+    const shared = /dayInRange\(|localDayBounds\(/
     const silent = filterPages
-      .filter((file) => !readFileSync(file, "utf8").includes("dayInRange("))
+      .filter((file) => !shared.test(readFileSync(file, "utf8")))
       .map((file) => path.relative(process.cwd(), file))
     expect(silent).toEqual([])
   })

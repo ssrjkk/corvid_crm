@@ -58,8 +58,8 @@ describe("customFields: определения", () => {
     await expect(viewer.customFields.delete({ id: areaFieldId })).rejects.toMatchObject({
       code: "FORBIDDEN",
     })
-    const list = await viewer.customFields.getAll({ entityType: "DEAL" })
-    expect(list).toHaveLength(2)
+    const page = await viewer.customFields.getAll({ entityType: "DEAL" })
+    expect(page.items).toHaveLength(2)
   })
 
   it("reorder отдаёт поля в переданном порядке", async () => {

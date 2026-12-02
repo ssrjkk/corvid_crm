@@ -3,7 +3,11 @@ import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { currencySchema, defaultCurrencySchema } from "../currency"
 import {
+  amountRangeSchema,
   customFieldValuesSchema,
+  exportRequestSchema,
+  instantRangeSchema,
+  listPageSchema,
   moneySchema,
   optionalText,
   optionalNullableTagsSchema,
@@ -11,22 +15,96 @@ import {
   titleSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
-import { CustomEntityType } from "@/generated/prisma/client"
+import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
+import { createdAtWindow, valueWindow } from "../filters"
+import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { dealStatusLabels, dayKeyInZone } from "@/lib/labels"
+import { roundMoney } from "@/lib/money"
+import { CustomEntityType, DealStatus } from "@/generated/prisma/client"
+import type { Prisma } from "@/generated/prisma/client"
+
+/**
+ * Фильтры списка сделок (W4): раньше `useMemo` на странице резал весь массив
+ * после того, как он приехал целиком. Состав предикатов перенесён дословно —
+ * статус, окно по локальным суткам создания, окно по сумме.
+ */
+const dealsFilterSchema = instantRangeSchema
+  .merge(amountRangeSchema)
+  .extend({ status: z.nativeEnum(DealStatus).optional() })
+
+const dealsListSchema = listPageSchema.merge(dealsFilterSchema)
+
+/** Выгрузка делит предикат со списком: «экспорт = то, что на экране» (W4). */
+const dealsExportSchema = dealsFilterSchema.merge(exportRequestSchema)
+
+function dealsWhere(input: z.infer<typeof dealsFilterSchema> | undefined): Prisma.DealWhereInput {
+  const createdAt = createdAtWindow(input ?? {})
+  const value = valueWindow(input ?? {})
+  return {
+    ...(input?.status ? { status: input.status } : {}),
+    ...(createdAt ? { createdAt } : {}),
+    ...(value ? { value } : {}),
+  }
+}
 
 export const dealsRouter = router({
-  getAll: authedProcedure.query(async () => {
-    return prisma.deal.findMany({
-      include: {
-        stage: true,
-        company: true,
-        contact: true,
-        owner: true,
-        _count: {
-          select: { tasks: true, activities: true },
-        },
-      },
-      orderBy: { createdAt: "desc" },
+  getAll: authedProcedure.input(dealsListSchema.optional()).query(async ({ input }) => {
+    const where = dealsWhere(input)
+    return listPage(
+      input,
+      (page) =>
+        prisma.deal.findMany({
+          where,
+          include: {
+            stage: true,
+            company: true,
+            contact: true,
+            owner: true,
+            _count: {
+              select: { tasks: true, activities: true },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: page.take,
+          skip: page.skip,
+        }),
+      () => prisma.deal.count({ where }),
+    )
+  }),
+
+  /**
+   * CSV сделок (W4): строки считает сервер, потому что список на экране — уже
+   * только страница. Колонки кастомных полей добавляются двумя запросами на всю
+   * выборку (см. `customFieldColumns`), а не по запросу на сделку.
+   */
+  exportCsv: authedProcedure.input(dealsExportSchema.optional()).query(async ({ input }) => {
+    const where = dealsWhere(input)
+    const zone = input?.timeZone ?? "UTC"
+    const [deals, total] = await Promise.all([
+      prisma.deal.findMany({
+        where,
+        include: { stage: true, company: true, contact: true },
+        orderBy: { createdAt: "desc" },
+        take: EXPORT_ROW_MAX,
+      }),
+      prisma.deal.count({ where }),
+    ])
+    const { header, rows } = await withCustomFieldColumns({
+      entityType: CustomEntityType.DEAL,
+      records: deals,
+      header: ["Название", "Сумма", "Валюта", "Статус", "Этап", "Компания", "Контакт", "Создана"],
+      rows: deals.map((deal) => [
+        deal.title,
+        roundMoney(Number(deal.value || 0)),
+        deal.currency,
+        dealStatusLabels[deal.status] ?? deal.status,
+        deal.stage?.name ?? "",
+        deal.company?.name ?? "",
+        deal.contact ? `${deal.contact.firstName} ${deal.contact.lastName ?? ""}`.trim() : "",
+        dayKeyInZone(deal.createdAt, zone),
+      ]),
     })
+    return buildExport({ filename: "deals.csv", header, rows, total })
   }),
 
   getById: authedProcedure

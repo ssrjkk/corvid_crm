@@ -17,6 +17,8 @@ import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { activityTypeLabels } from "@/lib/labels"
+import { LIST_PAGE_DEFAULT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
 import { usePermissions } from "@/lib/use-permissions"
 
 export default function ActivitiesPage() {
@@ -25,12 +27,21 @@ export default function ActivitiesPage() {
   const [type, setType] = useState("NOTE")
   const [title, setTitle] = useState("")
   const [content, setContent] = useState("")
-  
+  const [skip, setSkip] = useState(0)
+
   const utils = trpc.useUtils()
-  const { data: activities, isLoading, isError, refetch } = trpc.activities.getAll.useQuery()
+  // Лента активностей растёт быстрее всего, поэтому страница ограничена явно (W4).
+  const { data, isLoading, isError, refetch } = trpc.activities.getAll.useQuery({
+    take: LIST_PAGE_DEFAULT,
+    skip,
+  })
+  const activities = data?.items ?? []
+  const total = data?.total ?? 0
   const createActivity = trpc.activities.create.useMutation({
     onSuccess: () => {
       utils.activities.getAll.invalidate()
+      // Новая запись — в начале ленты, то есть на первой странице.
+      setSkip(0)
       setOpen(false)
       setType("NOTE")
       setTitle("")
@@ -140,10 +151,10 @@ export default function ActivitiesPage() {
         <QueryError subject="активности" onRetry={refetch} />
       ) : (
         <div className="space-y-3">
-          {activities?.length === 0 && (
+          {activities.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">Активностей пока нет</p>
           )}
-          {activities?.map((activity) => {
+          {activities.map((activity) => {
             const heading = activity.title || (activityTypeLabels[activity.type] ?? activity.type)
             return (
             <Card key={activity.id}>
@@ -189,6 +200,7 @@ export default function ActivitiesPage() {
             </Card>
             )
           })}
+          <ListPagination label="активностей" total={total} take={LIST_PAGE_DEFAULT} skip={skip} onPage={setSkip} />
         </div>
       )}
     </div>
