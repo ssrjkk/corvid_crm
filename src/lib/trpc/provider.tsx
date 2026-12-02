@@ -28,8 +28,9 @@ export function TRPCProvider({ children }: { children: React.ReactNode }) {
           },
         },
         queryCache: new QueryCache({
-          // Протухшая сессия: proxy пропускает по наличию cookie, но API отвечает
-          // UNAUTHORIZED — вместо вечной «Загрузки…» отправляем на вход.
+          // Сессия могла истечь или выйти в другой вкладке уже после того, как
+          // `proxy` её проверил: API отвечает UNAUTHORIZED — вместо вечной
+          // «Загрузки…» отправляем на вход. Это второй слой, а не граница.
           onError: (error) => {
             const code = (error as { data?: { code?: string } }).data?.code
             if (code === "UNAUTHORIZED" && typeof window !== "undefined") {

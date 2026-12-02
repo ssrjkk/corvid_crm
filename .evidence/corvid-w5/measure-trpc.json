@@ -1,0 +1,76 @@
+{
+  "base": "http://localhost:3000",
+  "pages": 13,
+  "perPage": [
+    {
+      "route": "/dashboard",
+      "requests": 1,
+      "procedures": 4
+    },
+    {
+      "route": "/pipeline",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/deals",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/leads",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/invoices",
+      "requests": 2,
+      "procedures": 6
+    },
+    {
+      "route": "/contacts",
+      "requests": 1,
+      "procedures": 3
+    },
+    {
+      "route": "/companies",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/activities",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/tasks",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/tasks/board",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/calendar",
+      "requests": 1,
+      "procedures": 2
+    },
+    {
+      "route": "/projects",
+      "requests": 1,
+      "procedures": 3
+    },
+    {
+      "route": "/settings",
+      "requests": 1,
+      "procedures": 3
+    }
+  ],
+  "totalRequests": 14,
+  "totalProcedures": 35,
+  "maxRequestsPerPage": 2,
+  "elapsedMs": 14115,
+  "perMinuteIfRepeated": 60
+}

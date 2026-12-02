@@ -39,8 +39,13 @@ jobs:
       # при первом запросе к новой колонке. Дифф миграций ↔ схемы: exit 2 = дрейф = красный.
       # Обещание «0 уязвимостей» из README/лендинга должно быть гейтом, а не текстом.
       # high/critical в любом дереве (prod и dev) = красный CI.
+      # --omit=dev вторым, а не вместо: dev-уязвимость тоже красная (её тянет в
+      # CI сборка), но только она не может оправдать «в проде чисто». Два среза
+      # дают и то и другое; понижать уровень нельзя (#186).
       - name: Аудит зависимостей
-        run: npm audit --audit-level=high
+        run: |
+          npm audit --audit-level=high
+          npm audit --omit=dev --audit-level=high
 
       - name: Схема соответствует миграциям (drift guard)
         run: npm run db:check
@@ -78,6 +83,17 @@ jobs:
           BETTER_AUTH_SECRET: "ci-secret"
           BETTER_AUTH_URL: "http://localhost:3000"
 
+      # #186 (волна 5 §1): db:check сверяет схему с миграциями, но не то, что на
+      # реальной базе всё применено. `migrate status` на ci.db после deploy —
+      # единственная проверка, которая краснеет на «миграция есть, но не дошла»
+      # (обрыв на середине, новый файл без пропуска) до того, как e2e начнёт
+      # падать на отсутствующей таблице.
+      - name: Схема ci.db актуальна (migrate status)
+        run: npx prisma migrate status
+        env:
+          DATABASE_URL: "file:./ci.db"
+          BETTER_AUTH_SECRET: "ci-secret"
+
       # V28: сборка ДО e2e. Раньше e2e шёл первым и webServer (npm run start)
       # падал на чистом раннере: «Could not find a production build in '.next'»
       # (провал V27 CI 2026-11-14). E2E обязан тестировать свежую сборку.
@@ -94,3 +110,19 @@ jobs:
           BETTER_AUTH_SECRET: "ci-secret"
           BETTER_AUTH_URL: "http://localhost:3000"
           CI: "true"
+
+      # #186 (волна 5 §1): красная строка в выводе e2e не описывает то, что
+      # видел браузер. Артефакты только при `failure()` — зелёный прогон не должен
+      # плодить трейсы в хранилище репозитория. Пути живы: test-results/ и
+      # playwright-report/ в .gitignore, html-отчёт включён в CI (playwright.config.ts).
+      - name: Логи упавшего прогона
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-failure-logs
+          path: |
+            test-results/
+            playwright-report/
+            vitest.log
+          if-no-files-found: warn
+          retention-days: 7

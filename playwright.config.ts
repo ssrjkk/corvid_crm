@@ -111,9 +111,28 @@ export default defineConfig({
         storageState: "e2e/.auth.json",
       },
     },
+    {
+      // Гейт #186: границы маршрутов глазами гостя. `storageState` здесь нет
+      // нарочно — проект обязан начинать с пустого хранилища, иначе поддельный
+      // cookie-тест проверяет не защиту, а чужую сессию. `setup` нужен одному
+      // тесту: он входит явно, читая e2e/.auth.json через newContext.
+      name: "guard",
+      testMatch: /(^|[\\/])guest-guard\.spec\.ts$/,
+      dependencies: ["setup"],
+    },
   ],
   use: {
     baseURL: `http://localhost:${e2ePort}`,
     headless: true,
+    // #186: падение обязано быть разборчивым вне лога — иначе артефакты в CI
+    // нести нечего. Кадр делается только на провале, трейс — на ретрае.
+    screenshot: "only-on-failure",
+    trace: "on-first-retry",
   },
+  // HTML-отчёт живёт только в CI: именно его забирает upload-artifact при
+  // падении (ci.yml, волна 5 §1). Локально `list` остаётся единственным
+  // выводом, чтобы `playwright-report/` не плодил файл на каждый прогон.
+  reporter: process.env.CI
+    ? [["list"], ["html", { outputFolder: "playwright-report" }]]
+    : [["list"]],
 })
