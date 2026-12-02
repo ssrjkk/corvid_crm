@@ -46,7 +46,7 @@ export const invoicesRouter = router({
    * `overdueBefore` — календарный день зрителя (YYYY-MM-DD). Счёт считает по
    * каноническому дню `dueDate`, и правило совпадает с подсветкой строки:
    * `isPastDateOnly(due, now)` истинно ровно тогда, когда день счёта раньше
-   * локального дня `now` (гейт tests/unit/invoice-overdue-parity.test.ts).
+   * локального дня `now` (гейт tests/server/invoice-overdue-parity.test.ts).
    */
   summary: authedProcedure
     .input(z.object({ overdueBefore: isoDaySchema.optional() }).optional())
