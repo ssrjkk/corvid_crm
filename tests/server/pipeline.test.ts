@@ -58,7 +58,12 @@ describe("pipeline: управление этапами", () => {
     expect(trpcToastMessage(busyError as { code: string; message: string })).toMatch(/сделок/)
 
     const empty = await admin.pipeline.createStage({ name: "Пустой" })
-    await expect(admin.pipeline.deleteStage({ id: empty.id })).resolves.toBeDefined()
+    const removed = await admin.pipeline.deleteStage({ id: empty.id })
+    expect(removed.id).toBe(empty.id)
+    // «Удалилось» проверяется списком: этап, переживший delete, показал бы себя
+    // на доске, а тест остался бы зелёным.
+    const afterDelete = await admin.pipeline.getStages()
+    expect(afterDelete.some((stage) => stage.id === empty.id)).toBe(false)
     // Устаревшая вкладка: этап уже удалён → понятный NOT_FOUND, не INTERNAL.
     await expect(admin.pipeline.deleteStage({ id: empty.id })).rejects.toMatchObject({
       code: "NOT_FOUND",
@@ -99,12 +104,15 @@ describe("pipeline: управление этапами", () => {
 
   it("статус сделки определяется типом этапа, а не его именем", async () => {
     const admin = makeCaller("ADMIN")
-    const won = (await admin.pipeline.getStages()).find((stage) => stage.kind === "WON")
-    expect(won).toBeDefined()
+    const wonStages = (await admin.pipeline.getStages()).filter((s) => s.kind === "WON")
+    // Ровно один WON: при двух `find` брал бы первый из них, и проверка «тип
+    // этапа задаёт статус» зависела бы от порядка строк, а не от контракта сида.
+    expect(wonStages).toHaveLength(1)
+    const won = wonStages[0]
     // Переименовываем успешный этап — WON не должен потеряться.
-    await admin.pipeline.updateStage({ id: won!.id, name: "Успешно закрыта" })
+    await admin.pipeline.updateStage({ id: won.id, name: "Успешно закрыта" })
     const deal = await admin.deals.create({ title: "Проверка типа этапа" })
-    const moved = await admin.deals.updateStage({ id: deal.id, stageId: won!.id })
+    const moved = await admin.deals.updateStage({ id: deal.id, stageId: won.id })
     expect(moved.status).toBe("WON")
     expect(moved.closedAt).not.toBeNull()
   })

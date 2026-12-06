@@ -39,17 +39,32 @@ function rethrowStageNameConflict(error: unknown): never {
 }
 
 export const pipelineRouter = router({
+  /**
+   * Доске нужны id, название, цвет, тип и порядок этапа плюс по сделке — id,
+   * заголовок, сумма, валюта, имя компании и имя контакта. `include: true`
+   * тянул в каждый ответ письмо, телефон, адрес, сайт и заметки ВСЕХ компаний и
+   * контактов воронки (V27 «ресурсы»: payload = то, что читает экран).
+   */
   getStages: authedProcedure.query(async () => {
     return prisma.pipelineStage.findMany({
-      include: {
+      orderBy: { order: "asc" },
+      select: {
+        id: true,
+        name: true,
+        color: true,
+        kind: true,
+        order: true,
         deals: {
-          include: {
-            company: true,
-            contact: true,
+          select: {
+            id: true,
+            title: true,
+            value: true,
+            currency: true,
+            company: { select: { name: true } },
+            contact: { select: { firstName: true, lastName: true } },
           },
         },
       },
-      orderBy: { order: "asc" },
     })
   }),
 

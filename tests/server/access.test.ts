@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
+import { prisma } from "@/lib/prisma"
 import { makeCaller, resetDb, seedStages } from "../helpers"
 
 beforeAll(async () => {
@@ -14,8 +15,12 @@ describe("Контроль доступа", () => {
 
   it("VIEWER может читать, но не может писать", async () => {
     await seedStages()
+    const deal = await makeCaller("ADMIN").deals.create({ title: "Сделка для чтения" })
     const viewer = makeCaller("VIEWER")
-    await expect(viewer.deals.getAll()).resolves.toBeDefined()
+    // « Defined» пропускала и пустой массив, и список чужого фильтра: «может
+    // читать» означает, что строка админа до зрителя дошла.
+    const page = await viewer.deals.getAll()
+    expect(page.items.map((row) => row.id)).toContain(deal.id)
     await expect(
       viewer.deals.create({ title: "Сделка зрителя" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" })
@@ -32,6 +37,10 @@ describe("Контроль доступа", () => {
   it("ADMIN удаляет свободно", async () => {
     const admin = makeCaller("ADMIN")
     const deal = await admin.deals.create({ title: "Сделка админа" })
-    await expect(admin.deals.delete({ id: deal.id })).resolves.toBeDefined()
+    const removed = await admin.deals.delete({ id: deal.id })
+    expect(removed.id).toBe(deal.id)
+    // Контракт «удалено», а не «вызов завершился»: delete, оставивший строку,
+    // прошёл бы зелёным, а список на экране продолжал бы её показывать.
+    expect(await prisma.deal.count({ where: { id: deal.id } })).toBe(0)
   })
 })

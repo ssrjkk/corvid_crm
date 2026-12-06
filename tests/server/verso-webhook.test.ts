@@ -334,7 +334,13 @@ describe("данные пользователя остаются данными 
     expect(await prisma.lead.count({ where: { sourceEventId: "sub-sqli" } })).toBe(1)
     const lead = await prisma.lead.findFirstOrThrow({ where: { sourceEventId: "sub-sqli" } })
     expect(lead.name).toBe(evil.slice(0, 120))
-    expect(await prisma.$queryRaw`SELECT COUNT(*) AS c FROM "Lead"`).toBeDefined()
+    // Defined истинна всегда: $queryRaw возвращает массив. Проверяем то, ради
+    // чего кейс написан, — схему не тронуло, таблицы на месте.
+    const rows = (await prisma.$queryRaw`SELECT name FROM sqlite_master WHERE type='table'`) as unknown as Array<{ name: string }>
+    const present = rows.map((row) => row.name)
+    for (const needed of ["Lead", "Deal", "Invoice", "User", "Session", "PipelineStage"]) {
+      expect(present, `после инъекции пропала таблица ${needed}`).toContain(needed)
+    }
   })
 
   it("XSS-нагрузка хранится как есть: экранирование — задача рендера, не записи", async () => {

@@ -88,7 +88,14 @@ describe("activities.getAll + delete", () => {
     await expect(manager.activities.delete({ id: act.id })).rejects.toMatchObject({
       code: "FORBIDDEN",
     })
-    await expect(admin.activities.delete({ id: act.id })).resolves.toBeDefined()
+    // Позитивный контроль до удаления: запись обязана быть видна в ленте,
+    // иначе «исчезла» стало бы истиной про запись, которой там и не было.
+    const feedBefore = await viewer.activities.getAll()
+    expect(feedBefore.items.some((row) => row.id === act.id), "запись не попала в первую страницу ленты").toBe(true)
+    const removed = await admin.activities.delete({ id: act.id })
+    expect(removed.id).toBe(act.id)
+    const feed = await viewer.activities.getAll()
+    expect(feed.items.some((row) => row.id === act.id)).toBe(false)
   })
 })
 
