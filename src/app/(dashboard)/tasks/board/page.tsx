@@ -14,6 +14,11 @@ import {
   useSensors,
 } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable"
+import type {
+  Announcements,
+  ScreenReaderInstructions,
+  UniqueIdentifier,
+} from "@dnd-kit/core"
 import { CSS } from "@dnd-kit/utilities"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
@@ -31,13 +36,18 @@ import { PICKER_INPUT } from "@/lib/list-limits"
 type Task = RouterOutputs["tasks"]["getAll"]["items"][number]
 type TaskStatus = Task["status"]
 
-const columns: { id: TaskStatus; title: string; accent: string }[] = [
-  { id: "TODO", title: "К выполнению", accent: "bg-muted-foreground" },
-  { id: "IN_PROGRESS", title: "В работе", accent: "bg-primary" },
-  { id: "REVIEW", title: "На проверке", accent: "bg-chart-4" },
-  { id: "DONE", title: "Выполнено", accent: "bg-emerald-500" },
-  { id: "CANCELLED", title: "Отменено", accent: "bg-destructive" },
-]
+// Заголовки колонок — из `taskStatusLabels`, а не переписаны рядом: доска звала
+// отменённую задачу «Отменено», хотя бейдж той же задачи на этом же экране —
+// «Отменена» (src/lib/labels.ts:15). Одна сущность не может иметь две метки.
+const columns: { id: TaskStatus; title: string; accent: string }[] = (
+  [
+    ["TODO", "bg-muted-foreground"],
+    ["IN_PROGRESS", "bg-primary"],
+    ["REVIEW", "bg-chart-4"],
+    ["DONE", "bg-emerald-500"],
+    ["CANCELLED", "bg-destructive"],
+  ] as const
+).map(([id, accent]) => ({ id, accent, title: taskStatusLabels[id] }))
 
 function priorityVariant(priority: string): "default" | "secondary" | "destructive" | "outline" {
   if (priority === "URGENT") return "destructive"
@@ -194,6 +204,46 @@ export default function TasksBoardPage() {
   )
   const [activeId, setActiveId] = useState<string | null>(null)
 
+  // Доска говорит по-русски. Дефолтные анонсы dnd-kit английские («To pick up a
+  // draggable item, press the space bar…»): с клавиатуры перетаскивание возможно,
+  // но подсказки о нём читались на чужом языке. Живёт в live-регионе, поэтому
+  // доступное имя элемента его не заменяет.
+  const taskTitle = (id: UniqueIdentifier) =>
+    tasks?.find((task) => task.id === String(id))?.title ?? null
+
+  // Цель ищется в обоих списках: `over.id` — то статус колонки, то id чужой
+  // карточки, по которому dnd-kit определяет позицию в колонке.
+  const targetName = (id: UniqueIdentifier | null | undefined) => {
+    if (id === null || id === undefined) return null
+    const column = columns.find((item) => item.id === id)
+    if (column) return `колонка «${column.title}»`
+    const title = taskTitle(id)
+    return title ? `задача «${title}»` : null
+  }
+
+  const screenReaderInstructions: ScreenReaderInstructions = {
+    draggable:
+      "Нажмите пробел, чтобы взять задачу. Стрелками выберите колонку, пробелом отпустите, Escape отменит перетаскивание.",
+  }
+
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => {
+      const title = taskTitle(active.id)
+      return title ? `Взята задача «${title}»` : "Взята задача"
+    },
+    onDragOver: ({ active, over }) => {
+      const to = targetName(over?.id)
+      return to ? `Задача «${taskTitle(active.id) ?? ""}» над ${to}` : undefined
+    },
+    onDragEnd: ({ active, over }) => {
+      const title = taskTitle(active.id) ?? "Задача"
+      const to = targetName(over?.id)
+      return to ? `Задача «${title}» отпущена: ${to}` : `Задача «${title}» вернулась на место`
+    },
+    onDragCancel: ({ active }) =>
+      `Перетаскивание отменено, задача «${taskTitle(active.id) ?? ""}» вернулась на место`,
+  }
+
   const handleDragStart = (event: DragStartEvent) => {
     setActiveId(String(event.active.id))
   }
@@ -216,7 +266,7 @@ export default function TasksBoardPage() {
   }
 
   if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка задач...</div>
+    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка задач…</div>
   }
 
   if (isError) {
@@ -252,7 +302,12 @@ export default function TasksBoardPage() {
         Прокрутите доску вбок, чтобы увидеть все колонки.
       </p>
 
-      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+      <DndContext
+        sensors={sensors}
+        accessibility={{ screenReaderInstructions, announcements }}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+      >
         <div
           className="flex gap-4 overflow-x-auto pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           tabIndex={0}

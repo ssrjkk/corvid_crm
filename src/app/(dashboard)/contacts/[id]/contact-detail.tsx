@@ -242,7 +242,7 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
                     <DialogFooter>
                       <Button type="submit" disabled={createNote.isPending}>
                         <Send className="mr-2 h-4 w-4" />
-                        {createNote.isPending ? "Отправка..." : "Добавить"}
+                        {createNote.isPending ? "Отправка…" : "Добавить"}
                       </Button>
                     </DialogFooter>
                   </form>
@@ -466,7 +466,7 @@ function ContactEditForm({
       </div>
       <SheetFooter>
         <Button type="submit" disabled={update.isPending}>
-          {update.isPending ? "Сохранение..." : "Сохранить"}
+          {update.isPending ? "Сохранение…" : "Сохранить"}
         </Button>
       </SheetFooter>
     </form>

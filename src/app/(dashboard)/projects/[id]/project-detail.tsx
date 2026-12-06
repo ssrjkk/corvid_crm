@@ -272,7 +272,7 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
                     </div>
                     <DialogFooter>
                       <Button type="submit" disabled={createTask.isPending}>
-                        {createTask.isPending ? "Создание..." : "Создать"}
+                        {createTask.isPending ? "Создание…" : "Создать"}
                       </Button>
                     </DialogFooter>
                   </form>
@@ -482,7 +482,7 @@ function ProjectEditForm({ project, onDone }: { project: Project; onDone: () => 
       </div>
       <SheetFooter>
         <Button type="submit" disabled={update.isPending}>
-          {update.isPending ? "Сохранение..." : "Сохранить"}
+          {update.isPending ? "Сохранение…" : "Сохранить"}
         </Button>
       </SheetFooter>
     </form>

@@ -215,7 +215,7 @@ export default function CompaniesPage() {
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={createCompany.isPending}>
-                  {createCompany.isPending ? "Создание..." : "Создать"}
+                  {createCompany.isPending ? "Создание…" : "Создать"}
                 </Button>
               </DialogFooter>
             </form>

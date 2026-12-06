@@ -65,7 +65,7 @@ export default function SignInPage() {
           required
         />
         <Button type="submit" className="w-full" disabled={loading}>
-          {loading ? "Вход..." : "Войти"}
+          {loading ? "Вход…" : "Войти"}
         </Button>
         {onboardingFailed ? (
           <p className="text-center text-sm text-destructive">

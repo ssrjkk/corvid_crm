@@ -88,9 +88,9 @@ export default function CalendarPage() {
   const dataFailed = tasksFailed || projectsFailed
 
   // Ошибка запроса важнее того, что месяц ещё не известен: сетка не построена,
-  // а «Загрузка календаря...» на весь экран убеждала пользователя в обратном.
+  // а «Загрузка календаря…» на весь экран убеждала пользователя в обратном.
   if (!dataFailed && (!currentMonth || isLoading)) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка календаря...</div>
+    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка календаря…</div>
   }
 
   const today = new Date()

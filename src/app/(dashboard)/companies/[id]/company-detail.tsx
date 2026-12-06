@@ -363,7 +363,7 @@ function CompanyEditForm({ company, onDone }: { company: Company; onDone: () => 
       </div>
       <SheetFooter>
         <Button type="submit" disabled={update.isPending}>
-          {update.isPending ? "Сохранение..." : "Сохранить"}
+          {update.isPending ? "Сохранение…" : "Сохранить"}
         </Button>
       </SheetFooter>
     </form>
