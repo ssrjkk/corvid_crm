@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { makeCaller, resetDb } from "../helpers"
 import { EXPORT_ROW_MAX, LIST_PAGE_MAX } from "@/lib/list-limits"
+import { formatInvoiceNumber, parseInvoiceSequence } from "@/server/invoice-number"
 import { CustomEntityType } from "@/generated/prisma/client"
 
 /**
@@ -181,5 +182,73 @@ describe("масштаб 10 000 сделок (W4.5)", () => {
     )
     console.info(`замер старая форма: ${all.length} строк отдано`)
     expect(all.length).toBe(DEALS)
+  })
+})
+
+/**
+ * Аллокация номера счёта. `invoices.create` ради максимума суффикса читает ВСЕ
+ * номера таблицы внутри транзакции — на одной-двух тысячах это незаметно, и
+ * именно поэтому проверка живёт здесь, а не в `npm test`. Вопрос замера: во
+ * сколько обходится этот выбор при 10 000 счетов и agrees ли с ним числовой
+ * агрегат, которым его можно заменить.
+ */
+const INVOICES = 10_000
+
+describe("масштаб 10 000 счетов: аллокация номера", () => {
+  beforeAll(async () => {
+    await elapsed(`посев ${INVOICES} счетов`, async () => {
+      for (let start = 0; start < INVOICES; start += 1000) {
+        await prisma.invoice.createMany({
+          data: Array.from({ length: 1000 }, (_, offset) => {
+            const n = start + offset + 1
+            return { id: `scale-inv-${n}`, number: formatInvoiceNumber(n), total: n }
+          }),
+        })
+      }
+    })
+  })
+
+  it("печатает цену чтения всех номеров против числового агрегата", async () => {
+    const rows = await elapsed("нынешняя форма: findMany(select number) на 10 000", () =>
+      prisma.invoice.findMany({ select: { number: true } }),
+    )
+    const jsMax = rows.reduce(
+      (highest, row) => Math.max(highest, parseInvoiceSequence(row.number)),
+      0,
+    )
+
+    const [aggregate] = (await elapsed("кандидат: MAX(CAST(substr(number,5) AS INTEGER))", () =>
+      prisma.$queryRaw`SELECT MAX(CAST(substr("number", 5) AS INTEGER)) AS max FROM "Invoice"`,
+    )) as unknown as Array<{ max: number | bigint | null }>
+    // Адаптер better-sqlite3 отдаёт целое как BigInt (замер: `10000n`), поэтому
+    // сравнение с числом возможно только после явной нормализации.
+    const sqlMax = aggregate?.max === null || aggregate?.max === undefined ? 0 : Number(aggregate.max)
+
+    console.info(
+      `замер аллокации: findMany отдал ${rows.length} строк, jsMax=${jsMax}, sqlMax=${sqlMax}`,
+    )
+    // Равенство максимумов — условие замены, а не украшение: SQL обязан видеть
+    // тот же номер, что и разбор `^INV-(\d+)$`, иначе «быстрее» означало бы
+    // «другая семантика».
+    expect(sqlMax).toBe(jsMax)
+    expect(jsMax).toBe(INVOICES)
+  })
+
+  it("двадцать create на фоне 10 000 счетов продолжают серию без пропусков", async () => {
+    const caller = makeCaller("ADMIN")
+    const made: string[] = []
+    await elapsed("20 последовательных invoices.create на 10 000 счетов", async () => {
+      for (let index = 0; index < 20; index += 1) {
+        const invoice = await caller.invoices.create({
+          items: [{ name: "Работы", qty: 1, price: 100 }],
+        })
+        made.push(invoice.number)
+      }
+    })
+
+    expect(made).toEqual(
+      Array.from({ length: 20 }, (_, index) => formatInvoiceNumber(INVOICES + 1 + index)),
+    )
+    expect(await prisma.invoice.count()).toBe(INVOICES + 20)
   })
 })
