@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -16,7 +17,11 @@ import path from "node:path"
  * - `src/app/page.tsx` и `docs/index.html` объявляли высоту конвейерного кадра
  *   1928 px при настоящем PNG 1800 px;
  * - переснятый `public/screenshots/pipeline.png` продакшн-сервер отдавал из
- *   кэша оптимизатора старыми байтами, поэтому свежий снимок мог выйти старым.
+ *   кэша оптимизатора старыми байтами, поэтому свежий снимок мог выйти старым;
+ * - `docs/og-card.png`, переснятая под V35, пережила правку счётчика в тексте
+ *   лендинга: в кадре осталось «596 автотестов», когда страница звала 607. PNG
+ *   при этом не менялся ни в одном диффе, поэтому статикой такой разрыв не
+ *   ловится — съёмка теперь оставляет sha256 страницы рядом.
  *
  * Класс лжи тот же, что у счётчиков в README: число на витрине не сверено с
  * источником. Последствия кэша оптимизатора статикой не проверяется — его
@@ -68,6 +73,25 @@ function declaredDims(source: string): { file: string; w: number; h: number }[] 
 function metaSize(html: string, name: string): number | null {
   const m = html.match(new RegExp(`<meta property="og:image:${name}" content="(\\d+)">`))
   return m ? Number(m[1]) : null
+}
+
+/**
+ * Карточка — пиксели лендинга, поэтому правка текста лендинга делает картинку
+ * устаревшей без единого диффа в PNG. Съёмка пишет рядом sha256 страницы;
+ * несовпадение = «переснимите», а не «размер не тот».
+ */
+function ogCardState(sidecarJson: string | null, current: string): { ok: boolean; why: string } {
+  if (sidecarJson === null) {
+    return { ok: false, why: "нет docs/og-card.source.json — переснимите карточку (node scripts/og-card.mjs)" }
+  }
+  const meta = JSON.parse(sidecarJson) as { source?: unknown; sha256?: unknown }
+  if (meta.source !== "docs/index.html") {
+    return { ok: false, why: `манифест заявляет источник ${String(meta.source)}, а не docs/index.html` }
+  }
+  if (typeof meta.sha256 !== "string") return { ok: false, why: "в манифесте нет строки sha256" }
+  return meta.sha256 === current
+    ? { ok: true, why: "карточка снята с текущего лендинга" }
+    : { ok: false, why: "лендинг правился после съёмки — переснимите docs/og-card.png" }
 }
 
 /** Итог демо-счёта считается из тех же literals, что пишет `scripts/seed-demo.mjs`. */
@@ -144,6 +168,13 @@ describe("маркетинговые картинки и подписи соот
     expect([w, h], "в docs/index.html нет og:image:width/height").toEqual([real!.w, real!.h])
   })
 
+  it("og-card снята с текущей версии лендинга", () => {
+    const current = createHash("sha256").update(read("docs/index.html")).digest("hex")
+    const file = abs("docs/og-card.source.json")
+    const state = ogCardState(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null, current)
+    expect(state.ok, state.why).toBe(true)
+  })
+
   it("подпись к счёту пересказывает демо-сид, а не прошлую съёмку", () => {
     const { total, company } = seededInvoice()
     const lines = MARKETING.flatMap((file) => invoiceCaptions(read(file)).map((l) => `${file}: ${l.trim()}`))
@@ -176,6 +207,13 @@ describe("маркетинговые картинки и подписи соот
     expect(resolveRef("docs/screenshots/home.jpg", "README.ru.md")).toBe("docs/screenshots/home.jpg")
     expect(resolveRef("screenshots/pipeline.png", "docs/index.html")).toBe("docs/screenshots/pipeline.png")
     expect(resolveRef("https://ssrjkk.github.io/corvid_crm/og-card.png", "docs/index.html")).toBe("docs/og-card.png")
+
+    const current = createHash("sha256").update(read("docs/index.html")).digest("hex")
+    expect(ogCardState(null, current).ok, "детектор не замечает отсутствующий манифест съёмки").toBe(false)
+    const stale = JSON.stringify({ source: "docs/index.html", sha256: "0".repeat(64) })
+    expect(ogCardState(stale, current).ok, "детектор пропускает устаревший хеш лендинга").toBe(false)
+    const fixed = JSON.stringify({ source: "docs/index.html", sha256: current })
+    expect(ogCardState(fixed, current).ok, "исправленный манифест не проходит предикат").toBe(true)
   })
 })
 

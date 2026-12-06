@@ -169,14 +169,18 @@ async function main() {
     const invoiceId = genId()
     // `total` хранится (W4), и список/печать/сводка показывают именно его,
     // поэтому прямая вставка считает итог из тех же позиций, что добавляются
-    // ниже. Арифметика повторяет src/lib/money.ts: строка к копейкам, затем итог.
+    // ниже. Копеечная арифметика повторяет целочисленный путь src/lib/money.ts
+    // (произведение копеек, округление от нуля), а не произведение float:
+    // сверку делает tests/server/seed-demo-idempotency.test.ts.
     const ITEMS = [
       { name: "Дизайн главной страницы", qty: 1, price: 30000 },
       { name: "Вёрстка и валидация", qty: 3, price: 10000 },
     ]
-    const lineTotal = (item) => Math.round(item.qty * item.price * 100) / 100
+    const kopecks = (value) => Math.round(value * 100)
+    const lineTotal = (item) =>
+      Number((BigInt(kopecks(item.qty)) * BigInt(kopecks(item.price)) + BigInt(50)) / BigInt(100)) / 100
     const total =
-      Math.round(ITEMS.reduce((sum, item) => sum + lineTotal(item), 0) * 100) / 100
+      Number(ITEMS.reduce((sum, item) => sum + BigInt(Math.round(lineTotal(item) * 100)), BigInt(0))) / 100
     db.prepare(
       "INSERT INTO Invoice (id, number, status, issueDate, currency, total, note, companyId, dealId, createdAt, updatedAt) VALUES (?, 'INV-0001', 'DRAFT', ?, 'RUB', ?, ?, ?, ?, ?, ?)"
     ).run(

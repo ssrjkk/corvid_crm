@@ -7,13 +7,20 @@
 // Здесь карточка — верхняя часть реальной страницы визитки, чьи цифры и
 // скриншоты держатся гейтами, поэтому устареть отдельно она не может.
 //
+// Но картинка всё равно отстаёт от текста, если её не переснять: в кадре лежит
+// абзац с числом автотестов. Поэтому рядом пишется docs/og-card.source.json с
+// sha256 страницы на момент съёмки, и tests/unit/marketing-assets.test.ts
+// красным требует пересъёмку после любой правки лендинга.
+//
 // Запуск: node scripts/og-card.mjs      # сервер не нужен, файл читается напрямую
 import { chromium } from "@playwright/test"
+import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 const out = path.join(process.cwd(), "docs", "og-card.png")
 const src = path.join(process.cwd(), "docs", "index.html")
+const sidecar = path.join(process.cwd(), "docs", "og-card.source.json")
 
 function pngDims(file) {
   const b = readFileSync(file)
@@ -23,7 +30,7 @@ function pngDims(file) {
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1200, height: 630 } })
 await page.goto(`file:///${src.replace(/\\/g, "/")}`, { waitUntil: "load" })
-// Локальные woff2 лежат рядом: без этого кадра карточка уходит с резервным
+// Локальные woff2 лежат рядом: без этого карточка рендерится резервным
 // шрифтом, и вёрстка героя разъедется.
 await page.evaluate(() => document.fonts.ready)
 await page.waitForTimeout(400)
@@ -37,3 +44,12 @@ if (w !== 1200 || h !== 630) {
   console.error("размер не совпадает с og:image:width/height в docs/index.html")
   process.exit(1)
 }
+
+// Печатается после проверки размера: манифест не должен заявлять кадр, который
+// сам скрипт отверг.
+const sourceHash = createHash("sha256").update(readFileSync(src)).digest("hex")
+writeFileSync(
+  sidecar,
+  JSON.stringify({ source: "docs/index.html", sha256: sourceHash }, null, 2) + "\n",
+)
+console.log(`docs/og-card.source.json sha256=${sourceHash.slice(0, 12)}…`)
