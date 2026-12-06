@@ -2,12 +2,17 @@
 
 import { Button } from "@/components/ui/button"
 import { ChevronLeft, ChevronRight } from "lucide-react"
+import { clampSkip } from "@/lib/list-limits"
 
 /**
  * Навигация по страницам списка (W4). Показывает фактические границы того, что
  * приехало, и ОБЩЕЕ число подходящих записей: «Показаны 1–50 из 137» — это и
  * ответ на долг «счётчик списка обязан соответствовать показанному», и защита от
  * тихой подрезки. При одной странице блок не нужен: шапка списка уже честная.
+ *
+ * `skip` зажимается здесь же, а не только на странице: окно обязано быть
+ * согласованным при любом вызывающем, иначе «Показаны 51–0 из 50» печатается
+ * ровно в тот момент, когда список уже уехал за конец.
  *
  * Кнопки подписаны текстом («Назад»/«Вперёд»), иконки `aria-hidden` — иначе
  * краснеет WCAG 2.5.3 `label-content-name-mismatch` (урок волны 3).
@@ -16,7 +21,7 @@ export function ListPagination({
   label,
   total,
   take,
-  skip,
+  skip: rawSkip,
   onPage,
 }: {
   label: string
@@ -25,6 +30,7 @@ export function ListPagination({
   skip: number
   onPage: (skip: number) => void
 }) {
+  const skip = clampSkip(rawSkip, take, total)
   const pages = Math.max(Math.ceil(total / take), 1)
   const current = Math.floor(skip / take) + 1
   if (pages <= 1) return null

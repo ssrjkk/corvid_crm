@@ -1,7 +1,7 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { makeCaller, resetDb, seedStages } from "../helpers"
-import { LIST_PAGE_DEFAULT, LIST_PAGE_MAX } from "@/lib/list-limits"
+import { LIST_PAGE_DEFAULT, LIST_PAGE_MAX, lastPageSkip } from "@/lib/list-limits"
 import { CustomEntityType } from "@/generated/prisma/client"
 import type { ListResult } from "@/server/list-query"
 
@@ -118,12 +118,8 @@ describe("W4: потолок страницы отказывает, а не по
     await expect(caller.companies.getAll({ skip })).rejects.toMatchObject({ code: "BAD_REQUEST" })
   })
 
-  it("skip за концом таблицы — пустая страница с прежним total", async () => {
-    const page = await caller.companies.getAll({ take: 10, skip: OVER_DEFAULT + 100 })
-    expect(page.items).toEqual([])
-    expect(page.total).toBe(OVER_DEFAULT)
-    expect(page.offset).toBe(OVER_DEFAULT + 100)
-  })
+  // «skip за концом таблицы» переехал в конец файла: вместо пустой страницы
+  // сервер теперь отдаёт последнюю законную.
 })
 
 describe("W4: страницы не пересекаются и покрывают выборку", () => {
@@ -188,5 +184,44 @@ describe("W4: total считает фильтр, а не весь экран", (
     expect(page.items.map((deal) => deal.title).sort()).toEqual(
       ["В окне 0", "В окне 1", "В окне 2", "В окне 3"],
     )
+  })
+})
+
+describe("W4: страница за концом таблицы", () => {
+  // Живое наблюдение: `skip` живёт в стейте страницы и сбрасывается только при
+  // создании. Удалил хвост последней страницы — запрос уходит с skip=50 при
+  // total=48, сервер отвечает пустым массивом, и список печатает «Счетов пока
+  // нет» над сорока восемью счетами. Границу знает сервер, поэтому и возвращать
+  // законную страницу обязан он: восемь клиентов не обязаны помнить про clamp.
+  it("устаревший skip отдаёт последнюю законную страницу, а не пустоту", async () => {
+    const total = await prisma.company.count()
+    const last = lastPageSkip(LIST_PAGE_DEFAULT, total)
+    const page = await caller.companies.getAll({ take: LIST_PAGE_DEFAULT, skip: total + 200 })
+    expect(page.total).toBe(total)
+    expect(page.offset).toBe(last)
+    expect(page.items).toHaveLength(total - last)
+    expect(page.items.length).toBeGreaterThan(0)
+
+    // Тот же исход на маленьком take (старый тест требовал `items: []` — он
+    // описывал поломку, а не контракт).
+    const small = await caller.companies.getAll({ take: 10, skip: total + 100 })
+    expect(small.offset).toBe(lastPageSkip(10, total))
+    expect(small.items).toHaveLength(total - lastPageSkip(10, total))
+  })
+
+  it("законный skip не плодит второй заход в базу", async () => {
+    const spy = vi.spyOn(prisma.company, "findMany")
+    const page = await caller.companies.getAll({ take: LIST_PAGE_DEFAULT, skip: 0 })
+    expect(page.offset).toBe(0)
+    expect(spy).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
+  })
+
+  it("пустая таблица остаётся пустой: никакая страница не выдумывается", async () => {
+    await prisma.invoice.deleteMany()
+    const page = await caller.invoices.getAll({ take: LIST_PAGE_DEFAULT, skip: 100 })
+    expect(page.total).toBe(0)
+    expect(page.items).toEqual([])
+    expect(page.offset).toBe(0)
   })
 })
