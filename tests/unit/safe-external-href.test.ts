@@ -25,6 +25,18 @@ describe("safeExternalHref (#170)", () => {
     expect(safeExternalHref("//evil.example/x")).toBe("https://evil.example/x")
   })
 
+  it("пустой хост в protocol-relative — это текст, а не исключение", () => {
+    // Живое наблюдение: поле website принимает «//» как есть (companies.create
+    // отдаёт 200 и хранит "//"), а резолвер на этой ветке бросает
+    // ERR_INVALID_URL — то есть страница списка падает в error boundary вместо
+    // того чтобы показать не-ссылку. Инвариант функции: возвращает строку или
+    // null на ЛЮБОМ входе, бросать она не права.
+    for (const value of ["//", "///", "// ", "//\t", "http://", "https://"]) {
+      expect(() => safeExternalHref(value), JSON.stringify(value)).not.toThrow()
+      expect(safeExternalHref(value), JSON.stringify(value)).toBeNull()
+    }
+  })
+
   it("разрешённые схемы проходят, нормализуясь URL-парсером", () => {
     expect(safeExternalHref("https://grafit.studio")).toBe("https://grafit.studio/")
     expect(safeExternalHref("http://x.test/a?b=1")).toBe("http://x.test/a?b=1")

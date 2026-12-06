@@ -26,21 +26,37 @@ const ALLOWED_PROTOCOLS = new Set(["http:", "https:"])
 /** «grafit.studio», «example.com/path», «пример.рф» — хост без схемы, но с точкой. */
 const BARE_HOST = /^[a-z0-9а-яё-]+(\.[a-z0-9а-яё-]+)+(\/[^\s]*)?$/i
 
+/**
+ * Предельный случай protocol-relative — «//»: без хоста парсер бросает
+ * ERR_INVALID_URL. Функция обязана возвращать null, а не бросать: вызывающий
+ * рендерит результат на сервере, и исключение из <WebsiteLink> уводило whole
+ * страницу списка в error boundary (HTTP остаётся 200, строк нет).
+ */
+function parseUrl(url: string): URL | null {
+  try {
+    return new URL(url)
+  } catch {
+    return null
+  }
+}
+
+/** Адрес без хоста («//», «https://») — не адрес, а текст. */
+function hrefWithHost(parsed: URL | null): string | null {
+  return parsed && parsed.hostname ? parsed.href : null
+}
+
 export function safeExternalHref(value: string | null | undefined): string | null {
   const raw = value?.trim()
   if (!raw) return null
 
   // Protocol-relative: браузер резолвит в текущий протокол, то есть с http-
   // страницы уводит на http:// даже когда сайт клиента отдаёт https.
-  if (raw.startsWith("//")) return new URL(`https:${raw}`).href
+  if (raw.startsWith("//")) return hrefWithHost(parseUrl(`https:${raw}`))
 
-  let parsed: URL
-  try {
-    parsed = new URL(raw)
-  } catch {
-    // Обе ветки проходят через URL: «grafit.studio» и «https://grafit.studio»
-    // обязаны давать один href, а не два написания одного адреса.
-    return BARE_HOST.test(raw) ? new URL(`https://${raw}`).href : null
-  }
-  return ALLOWED_PROTOCOLS.has(parsed.protocol) ? parsed.href : null
+  const parsed = parseUrl(raw)
+  if (parsed) return ALLOWED_PROTOCOLS.has(parsed.protocol) ? parsed.href : null
+
+  // Обе ветки проходят через URL: «grafit.studio» и «https://grafit.studio»
+  // обязаны давать один href, а не два написания одного адреса.
+  return BARE_HOST.test(raw) ? hrefWithHost(parseUrl(`https://${raw}`)) : null
 }
