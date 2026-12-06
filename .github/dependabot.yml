@@ -17,7 +17,15 @@ updates:
       # ERESOLVE (замер CI на PR #16).
       npm-minor-patch:
         update-types: ["minor", "patch"]
-        exclude:
+        # Ключ называется exclude-patterns, не exclude: под `groups` схема
+        # Dependabot не допускает никаких других имён, и `exclude` валидируется
+        # падением всего файла — замеры на коммите be0c393: «The property
+        # '#/updates/0/groups/npm-minor-patch' contains additional properties
+        # ["exclude"] outside of the schema when none are allowed». Красный
+        # check `.github/dependabot.yml` молча выключает весь поток
+        # обновлений, а не только эту группу. Гейт —
+        # tests/unit/dependabot-config.test.ts.
+        exclude-patterns:
           - "@trpc/*"
       trpc:
         patterns:
