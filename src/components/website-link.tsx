@@ -37,7 +37,7 @@ export function WebsiteLink({ website, className }: { website: string; className
       // и `text-overflow:ellipsis` к inline-боксу не применяются вовсе — остаётся
       // только `white-space:nowrap`, который запрещает перенос. Инлайн-ссылка с
       // длинным адресом распирала карточку: на 360px замер даёт rect 353px при
-      // доступных 302px и documentElement.scrollWidth 394 (гейт crm.spec.ts:10
+      // доступных 302px и documentElement.scrollWidth 394 (гейт crm.spec.ts:29
       // поймал это как регресс). У блока те же классы работают как задумано.
       //
       // Подчёркивание в покое, а не на ховере: замер link-affordance-probe.json

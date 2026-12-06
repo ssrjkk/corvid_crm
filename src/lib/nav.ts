@@ -76,3 +76,36 @@ export function sectionLabelFor(pathname: string | null): string | null {
     .sort((a, b) => b.href.length - a.href.length)[0]
   return hit?.label ?? null
 }
+
+/**
+ * Заголовок вкладки браузера для раздела — тот же источник, что и подпись
+ * пункта меню, поэтому переименование пункта не оставляет вкладку с прежним
+ * названием.
+ *
+ * Отдельная функция, а не `sectionLabelFor(...)!`: у того значение может быть
+ * `null` (адрес вне меню), а у метаданных заголовка null-варианта нет —
+ * молча передать `undefined` означало бы вернуть наследуемый заголовок
+ * лендинга на приватной странице.
+ */
+export function navTitle(href: string): string {
+  const label = sectionLabelFor(href)
+  if (!label) throw new Error(`navTitle: адреса ${href} нет в navGroups`)
+  return label
+}
+
+/**
+ * Хвост заголовка вкладки.
+ *
+ * Нужен только вложенным разделам (`/tasks/board`): `title.template` живёт в
+ * корневом макете и перестаёт действовать ниже того макета, который задал
+ * `title` строкой — у «Задач» свой заголовок, поэтому «Доска задач» попадала
+ * вкладки без бренда. Гейт `tests/unit/route-titles.test.ts` сверяет эту
+ * литеру с шаблоном корневого макета, чтобы два способа собрать заголовок не
+ * разъехались.
+ */
+export const TAB_SUFFIX = " · Corvid CRM"
+
+/** Заголовок вкладки для вложенного адреса: название раздела плюс хвост. */
+export function tabTitle(href: string): string {
+  return navTitle(href) + TAB_SUFFIX
+}

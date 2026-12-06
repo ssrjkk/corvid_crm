@@ -168,7 +168,7 @@ describe("Ни один href не получает пользовательск�
   })
 
   it("обе ветки — блочный бокс: inline + truncate распирает карточку на 360px", () => {
-    // Регресс, который поймал гейт crm.spec.ts:10 уже после починки #170: у
+    // Регресс, который поймал гейт crm.spec.ts:29 уже после починки #170: у
     // inline-элемента `overflow:hidden` и `text-overflow:ellipsis` не действуют
     // вовсе, а `white-space:nowrap` из `truncate` запрещает перенос. Замер
     // overflow-360-before.json: <a> rect 353px при 302px доступных,

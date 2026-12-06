@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
+import robotsHandler from "../src/app/robots"
 import { dealStatusLabels, formatMoney, formatMonthLabel } from "../src/lib/labels"
 import { CSP_HEADER, SRI_ALGORITHM } from "../next.config"
 import { listAll, unwrap } from "./trpc-list"
@@ -178,13 +179,30 @@ test.describe("Публичные страницы и гость", () => {
     expect(og.status()).toBe(200)
     expect(og.headers()["content-type"]).toContain("image/png")
 
-    // Приватная зона закрыта от индексации, лендинг открыт.
+    // Приватная зона закрыта от индексации, лендинг открыт. Две точечные
+    // проверки (`/dashboard`, `/sign-in`) ловили только полное отсутствие
+    // файла: `/leads` выпал из списка и выглядел зелёным. Юнит-гейт
+    // `tests/unit/robots-routes.test.ts` сверяет список с диском, этот шаг
+    // закрывает вторую половину — собранный сервер отдаёт ровно тот список,
+    // а не его часть.
     const robots = await request.get("/robots.txt")
     expect(robots.status()).toBe(200)
     const robotsText = await robots.text()
-    expect(robotsText).toContain("Disallow: /dashboard")
-    expect(robotsText).toContain("Disallow: /sign-in")
+    const rules = robotsHandler().rules as unknown as { disallow: string[] }[]
+    const disallow = rules[0].disallow
+    expect(disallow.length).toBeGreaterThanOrEqual(13)
+    for (const prefix of disallow) {
+      expect(robotsText, `сервер не отдаёт Disallow: ${prefix}`).toContain(`Disallow: ${prefix}`)
+    }
     expect(robotsText).not.toContain("Disallow: /$")
+  })
+
+  // Гостевой экран: `/sign-in` доступен без сессии, поэтому заголовок вкладки
+  // проверяется именно здесь — в авторизованном описании редирект не даст
+  // увидеть именно страницу входа.
+  test("страница входа названа входом, а не лендингом", async ({ page }) => {
+    await page.goto("/sign-in")
+    await expect(page).toHaveTitle("Вход · Corvid CRM")
   })
 
   // V39: публичный sign-up выключен в better-auth навсегда — аккаунты
@@ -219,6 +237,70 @@ test.describe("Авторизованная зона (сессия из setup-п
     await page.goto("/dashboard")
     await expect(page.getByRole("heading", { name: "Дашборд" })).toBeVisible()
     await expect(page.getByText("На сумму")).toBeVisible()
+  })
+
+  /**
+   * Заголовки вкладок, обход клавиатурой и семантика меню (волна публичных
+   * границ).
+   *
+   * Гейты `tests/unit/route-titles.test.ts` и `tests/unit/theme-color.test.ts`
+   * читают дерево — то есть проверяют намерение. Здесь проверяется то, что
+   * видит браузер: собранный сервер отдаёт свой заголовок на каждый раздел,
+   * а первый Tab с чистого экрана уходит в обходной переход, а не в пункты
+   * меню.
+   */
+  test("разделы различимы по заголовку вкладки", async ({ page }) => {
+    const titles = new Map<string, string>()
+    for (const [route, label] of [
+      ["/dashboard", "Дашборд"],
+      ["/invoices", "Счета"],
+      ["/tasks/board", "Доска задач"],
+    ] as const) {
+      await page.goto(route)
+      await expect(page, `${route}: вкладка не названа разделом`).toHaveTitle(
+        `${label} · Corvid CRM`
+      )
+      titles.set(route, await page.title())
+    }
+    // Анти-вакуум: три разных экрана обязаны дать три разных строки — иначе
+    // проверка выше прошла бы и на едином наследуемом заголовке.
+    expect(new Set(titles.values()).size, `вкладки совпали: ${[...titles.values()].join(" | ")}`).toBe(
+      3
+    )
+  })
+
+  test("первый Tab ведёт в обходной переход, Enter — в содержимое", async ({ page }) => {
+    await page.goto("/dashboard")
+    await page.keyboard.press("Tab")
+    const skip = page.getByRole("link", { name: "К основному содержимому" })
+    await expect(skip, "первый фокус — не на обходном переходе").toBeFocused()
+    await expect(skip).toBeVisible()
+    await page.keyboard.press("Enter")
+    await expect(page).toHaveURL(/#main$/)
+    // Критерий — куда идёт следующий Tab, а не `document.activeElement`: замер
+    // на собранном сервере показал, что после перехода по фрагменту Chromium
+    // оставляет activeElement на `<body>` и лишь переносит точку обхода. То
+    // есть проверка «фокус стал #main» красная на исправленном коде, а вот эта
+    // — красная ровно тогда, когда пользователю снова придётся идти через меню.
+    await page.keyboard.press("Tab")
+    const where = await page.evaluate(() => {
+      const el = document.activeElement
+      return { inMain: !!el?.closest("#main"), inAside: !!el?.closest("aside") }
+    })
+    expect(where, `после обхода точка фокуса ушла в ${JSON.stringify(where)}`).toEqual({
+      inMain: true,
+      inAside: false,
+    })
+  })
+
+  test("меню разделов названо, группы — списки", async ({ page }) => {
+    await page.goto("/dashboard")
+    const menu = page.getByRole("navigation", { name: "Разделы" })
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole("link", { name: "Счета" })).toBeVisible()
+    // Подмена `<ul>` на `<div>` оставила бы тот же экран и те же ссылки, но
+    // группа перестала бы оглашаться — счёт списков ловит это, а axe нет.
+    expect(await menu.getByRole("list").count(), "группы меню перестали быть списками").toBe(5)
   })
 
   // Брендированная 404 живёт внутри авторизованной зоны: гость на том же
