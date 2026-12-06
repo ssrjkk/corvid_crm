@@ -73,7 +73,12 @@ const CHART_STROKES = [
 export default function DashboardPage() {
   // V27 «Ресурсы»: сводка одним lightweight-запросом (count/aggregate на сервере),
   // а не четыре getAll с полными связями — ради пяти чисел на карточках.
-  const { data: summary, isError: summaryFailed, refetch: refetchSummary } = trpc.analytics.getSummary.useQuery()
+  const {
+    data: summary,
+    isLoading: summaryLoading,
+    isError: summaryFailed,
+    refetch: refetchSummary,
+  } = trpc.analytics.getSummary.useQuery()
   const { data: funnel, isError: funnelFailed, refetch: refetchFunnel } = trpc.analytics.getFunnel.useQuery()
   // Месяцы графика спрашиваются в поясе браузера: сервер не знает, в каком
   // поясе зритель читает «Закрыта:» на карточке сделки (W5).
@@ -104,20 +109,24 @@ export default function DashboardPage() {
     )
   }, [revenue])
 
+  // «Загружается» и «ошибка» — не «ноль»: карточка «Сделки: 0» на пол-экрана
+  // до прихода данных врёт так же, как «ноль» после упавшего запроса.
+  const summaryPending = summaryLoading || summaryFailed
+
   // Ноль на карточке при неполученной сводке неотличим от «в CRM правда ноль
   // сделок», поэтому число показывается только когда данные реально есть.
-  const totalDeals = summaryFailed ? "—" : summary?.totalDeals ?? 0
+  const totalDeals = summaryPending ? "—" : summary?.totalDeals ?? 0
   // Валюты не смешиваются: каждая сумма форматируется своим кодом (V29).
   const valueLine =
     summary && summary.valueByCurrency.length > 0
       ? summary.valueByCurrency.map(({ currency, total }) => formatMoney(total, currency)).join(" · ")
       : formatMoney(0)
-  const openTasks = summaryFailed ? "—" : summary?.openTasks ?? 0
-  const totalContacts = summaryFailed ? "—" : summary?.totalContacts ?? 0
-  const activeProjects = summaryFailed ? "—" : summary?.activeProjects ?? 0
+  const openTasks = summaryPending ? "—" : summary?.openTasks ?? 0
+  const totalContacts = summaryPending ? "—" : summary?.totalContacts ?? 0
+  const activeProjects = summaryPending ? "—" : summary?.activeProjects ?? 0
 
   const statCards = [
-    { title: "Сделки", value: totalDeals, hint: summaryFailed ? undefined : `На сумму ${valueLine}`, Icon: Handshake },
+    { title: "Сделки", value: totalDeals, hint: summaryPending ? undefined : `На сумму ${valueLine}`, Icon: Handshake },
     { title: "Активные задачи", value: openTasks, hint: undefined, Icon: CheckSquare },
     { title: "Контакты", value: totalContacts, hint: undefined, Icon: Users },
     { title: "Проекты в работе", value: activeProjects, hint: undefined, Icon: FolderKanban },

@@ -25,17 +25,25 @@ export default function SignInPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
-    await authClient.signIn.email(
-      { email, password },
-      {
-        onSuccess: () => router.push("/dashboard"),
-        onError: (ctx) => {
-          console.error("[auth]", ctx.error.code, ctx.error.message)
-          toast.error(ruAuthError(ctx.error))
-          setLoading(false)
-        },
+    // `finally`, а не `setLoading(false)` внутри `onError`: если запрос не дошёл
+    // (сеть легла, прокси отдал 502 раньше better-auth), колбэк `onError` не
+    // вызывается вовсе — кнопка оставалась «Вход…» и заблокированной до
+    // перезагрузки страницы, а пользователь не видел ни причины, ни возможности
+    // повторить.
+    try {
+      const res = await authClient.signIn.email({ email, password })
+      if (res?.error) {
+        console.error("[auth]", res.error.code, res.error.message)
+        toast.error(ruAuthError(res.error))
+        return
       }
-    )
+      router.push("/dashboard")
+    } catch (error) {
+      console.error("[auth] запрос не дошёл", error)
+      toast.error(ruAuthError({}))
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (

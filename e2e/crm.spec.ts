@@ -57,6 +57,23 @@ test.describe("Публичные страницы и гость", () => {
     await expect(page).toHaveURL(/\/sign-in/)
   })
 
+  test("запрос, который не дошёл, не оставляет кнопку занятой навсегда", async ({ page }) => {
+    // Волна UI/state: `setLoading(false)` стояло только в колбэке `onError`.
+    // У брошенного fetch объекта ошибки better-auth нет — колбэк не вызывается,
+    // и кнопка оставалась «Вход…» заблокированной до перезагрузки страницы:
+    // ни причины отказа, ни возможности повторить.
+    await page.route("**/api/auth/sign-in/email", (route) => route.abort("connectionreset"))
+    await page.goto("/sign-in")
+    await page.getByPlaceholder("Email").fill("test@corvid.dev")
+    await page.getByPlaceholder("Пароль").fill("Test12345!")
+    await page.getByRole("button", { name: "Войти" }).click()
+    await expect(page.getByText("Ошибка аутентификации. Попробуйте ещё раз")).toBeVisible()
+    // Кнопка снова «Войти» и доступна — форма пригодна к повторной попытке.
+    await expect(page.getByRole("button", { name: "Войти" })).toBeEnabled()
+    await expect(page.getByRole("button", { name: "Вход…" })).toHaveCount(0)
+    await expect(page).toHaveURL(/\/sign-in/)
+  })
+
   test("security-заголовки и SRI отдаются сервером (регресс V22, #178)", async ({ request, browser }) => {
     const res = await request.get("/")
     expect(res.headers()["x-frame-options"]).toBe("DENY")
@@ -281,6 +298,21 @@ function queryError(page: Page, subject: string) {
   return page.getByRole("alert").filter({ hasText: `Не удалось загрузить ${subject}` })
 }
 
+/**
+ * Задержка вместо обрыва: `isError` наступает, когда сервер ответил плохо, а
+ * `isLoading` живёт всё время до первого байта. Именно в этом окне экран и врёт
+ * правдоподобным нулём — пустая CRM и незакрытый запрос выглядят одинаково.
+ */
+async function delayTrpcProc(page: Page, proc: string, ms: number) {
+  await page.route("**/api/trpc/**", async (route) => {
+    const path = new URL(route.request().url()).pathname
+    const names = (path.split("/api/trpc/")[1] ?? "").split(",")
+    if (!names.includes(proc)) return route.fallback()
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    await route.fallback()
+  })
+}
+
 test.describe("Состояния ошибок запросов (регресс W1)", () => {
   test("сбой deals.getAll — блок ошибки, а не «Сделок пока нет»; «Повторить» лечит", async ({ page }) => {
     await blockTrpcProc(page, "deals.getAll")
@@ -309,7 +341,60 @@ test.describe("Состояния ошибок запросов (регресс 
     await blockTrpcProc(page, "pipeline.getStages")
     await page.goto("/settings")
     await expect(page.getByText("Этапы воронки (—)")).toBeVisible({ timeout: 20_000 })
-    await expect(queryError(page, "этапы воронки")).toBeVisible()
+    // Таймаут не дефолтный: прочерк теперь закрывает и загрузку, поэтому он
+    // появляется раньше, чем TanStack израсходует ретраи (3 с backoff ≈ 7с).
+    // Ждём именно блок ошибки — иначе проверка спотыкается о собственное
+    // правдоподобное «—».
+    await expect(queryError(page, "этапы воронки")).toBeVisible({ timeout: 20_000 })
+  })
+})
+
+test.describe("Счётчики до ответа сервера (регресс волны UI)", () => {
+  const statCard = (page: Page, title: string) =>
+    page
+      .locator("[data-slot=card]")
+      .filter({ has: page.locator(`[data-slot=card-title]:text-is("${title}")`) })
+
+  test("пока сводка в пути — на карточках прочерк, а не ноль", async ({ page }) => {
+    await delayTrpcProc(page, "analytics.getSummary", 2500)
+    await page.goto("/dashboard")
+
+    // Окно «ещё не приехало» ловится до истечения задержки: если карточка
+    // успевает показать число, значит она показывает догадку, а не данные.
+    for (const title of ["Сделки", "Активные задачи", "Контакты", "Проекты в работе"]) {
+      const value = statCard(page, title).locator("[data-slot=card-content]")
+      await expect(value).toContainText("—", { timeout: 3_000 })
+      await expect(value).not.toContainText("0")
+    }
+    await expect(page.getByText(/^На сумму/)).toHaveCount(0)
+
+    // Прочерк — не приговор: как только сводка пришла, числа обязаны появиться.
+    await expect(statCard(page, "Сделки").locator("[data-slot=card-content]")).not.toContainText(
+      "—",
+      { timeout: 25_000 }
+    )
+    await expect(page.getByText(/^На сумму/).first()).toBeVisible()
+  })
+
+  test("пока этапы и поля в пути — их счётчики пусты, а не нулевые", async ({ page }) => {
+    // Оба запроса задерживаются отдельно: `page.route` на один путь складывается
+    // через `fallback()`, поэтому второй обработчик не глушит первый.
+    await delayTrpcProc(page, "pipeline.getStages", 2500)
+    await delayTrpcProc(page, "customFields.getAll", 2500)
+    await page.goto("/settings")
+    await expect(page.getByText("Этапы воронки (—)")).toBeVisible({ timeout: 3_000 })
+    await expect(page.getByText("Этапы воронки (0)")).toHaveCount(0)
+    await expect(page.getByText(/^Поля \(.+\): 0$/)).toHaveCount(0)
+    await expect(page.getByText(/^Поля \(.+\): —$/)).toBeVisible()
+
+    await expect(page.getByText("Этапы воронки (—)")).toBeHidden({ timeout: 25_000 })
+    // Число после ответа — любое, включая законный ноль: в демо-базе
+    // `customFields.getAll` действительно возвращает ноль полей (замер ci.db:
+    // CustomField = 0, PipelineStage = 5). Требование здесь — «прочерк ушёл и
+    // его заменило число», а не «чисел обязательно много».
+    await expect(page.getByText(/^Этапы воронки \(\d+\)$/)).toBeVisible()
+    await expect(page.getByText(/^Поля \(.+\): —$/)).toBeHidden()
+    await expect(page.getByText(/^Поля \(.+\): \d+$/)).toBeVisible()
   })
 })
 
