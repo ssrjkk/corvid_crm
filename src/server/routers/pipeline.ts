@@ -3,12 +3,15 @@ import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { StageKind } from "@/generated/prisma/client"
+import { isUniqueViolation } from "../invoice-number"
 import { hexColorSchema, requiredText } from "../validation"
 
 /**
  * Одинаковые имена этапов ломают шаблоны и путают воронку. Сравниваем без
  * учёта регистра: «Оплата» и «оплата» для менеджера — один и тот же этап.
  */
+const STAGE_NAME_TAKEN = "Этап с таким названием уже есть"
+
 async function assertStageNameFree(name: string, exceptId?: string) {
   const normalized = name.trim().toLowerCase()
   const stages = await prisma.pipelineStage.findMany({ select: { id: true, name: true } })
@@ -18,9 +21,21 @@ async function assertStageNameFree(name: string, exceptId?: string) {
   if (duplicate) {
     throw new TRPCError({
       code: "CONFLICT",
-      message: "Этап с таким названием уже есть",
+      message: STAGE_NAME_TAKEN,
     })
   }
+}
+
+/**
+ * P2002 по PipelineStage_name_key — это гонка: проверка выше прочитала список
+ * этапов до вставки второго запроса. Без этой обёртки второй createStage дал бы
+ * «Внутренняя ошибка» вместо того же русского CONFLICT.
+ */
+function rethrowStageNameConflict(error: unknown): never {
+  if (isUniqueViolation(error)) {
+    throw new TRPCError({ code: "CONFLICT", message: STAGE_NAME_TAKEN })
+  }
+  throw error
 }
 
 export const pipelineRouter = router({
@@ -49,7 +64,11 @@ export const pipelineRouter = router({
     )
     .mutation(async ({ input }) => {
       await assertStageNameFree(input.name)
-      return prisma.pipelineStage.create({ data: input })
+      try {
+        return await prisma.pipelineStage.create({ data: input })
+      } catch (error) {
+        rethrowStageNameConflict(error)
+      }
     }),
 
   updateStage: adminProcedure
@@ -72,22 +91,26 @@ export const pipelineRouter = router({
       }
       if (data.name) await assertStageNameFree(data.name, id)
 
-      return prisma.$transaction(async (tx) => {
-        const updated = await tx.pipelineStage.update({ where: { id }, data })
-        // Тип этапа — источник истины для статуса сделок. При смене типа
-        // приводим статусы уже стоящих здесь сделок, иначе доска и аналитика
-        // разойдутся (карточка «Успех», а сделка всё ещё OPEN).
-        if (data.kind && data.kind !== stage.kind) {
-          await tx.deal.updateMany({
-            where: { stageId: id },
-            data: {
-              status: data.kind,
-              closedAt: data.kind === StageKind.OPEN ? null : new Date(),
-            },
-          })
-        }
-        return updated
-      })
+      try {
+        return await prisma.$transaction(async (tx) => {
+          const updated = await tx.pipelineStage.update({ where: { id }, data })
+          // Тип этапа — источник истины для статуса сделок. При смене типа
+          // приводим статусы уже стоящих здесь сделок, иначе доска и аналитика
+          // разойдутся (карточка «Успех», а сделка всё ещё OPEN).
+          if (data.kind && data.kind !== stage.kind) {
+            await tx.deal.updateMany({
+              where: { stageId: id },
+              data: {
+                status: data.kind,
+                closedAt: data.kind === StageKind.OPEN ? null : new Date(),
+              },
+            })
+          }
+          return updated
+        })
+      } catch (error) {
+        rethrowStageNameConflict(error)
+      }
     }),
 
   /** Перестановка: передаётся полный порядок id этапов. */

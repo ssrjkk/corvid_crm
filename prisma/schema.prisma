@@ -132,6 +132,12 @@ model PipelineStage {
   deals     Deal[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+
+  // Проверка assertStageNameFree в роутере сравнивает регистронезависимо и
+  // даёт русское сообщение; этот индекс закрывает то, что проверкой не
+  // закрывается: два параллельных createStage читают список до вставки и
+  // оба проходят, а воронка получает «Договор» и «Договор».
+  @@unique([name])
 }
 
 enum StageKind {
@@ -171,6 +177,9 @@ model Deal {
   @@index([stageId])
   @@index([ownerId])
   @@index([createdAt])
+  // Сводка выручки и аналитика выбирают закрытые сделки: status + closedAt
+  // одним индексом, иначе на каждой пересборке графика — полный скан Deal.
+  @@index([status, closedAt])
 }
 
 enum DealStatus {
