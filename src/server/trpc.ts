@@ -50,6 +50,14 @@ const mapPrismaErrors = t.middleware(async ({ next }) => {
 
 const base = t.procedure.use(mapPrismaErrors)
 
+/**
+ * `next({ ctx })` в tRPC сливается с входящим контекстом, а не заменяет его,
+ * поэтому мидлвар дописывает ровно то, что меняет. Разворот `{ ...ctx, … }`
+ * здесь вреден: у отдельного `t.middleware` тип входящего контекста шире
+ * реального, и разворот затирает сужение из `requireUser` — резолвер снова
+ * получает `user: User | null`. Проверено на типах: с `{ ...ctx, role }`
+ * `npx tsc --noEmit` падает на `activities.ts:46`, где автор берется из сессии.
+ */
 const requireUser = t.middleware(({ ctx, next }) => {
   if (!ctx.user) {
     throw new TRPCError({
@@ -60,7 +68,6 @@ const requireUser = t.middleware(({ ctx, next }) => {
 
   return next({
     ctx: {
-      ...ctx,
       user: ctx.user as SessionUser,
     },
   })
@@ -76,7 +83,7 @@ const enforceWriteAccess = t.middleware(({ ctx, type, next }) => {
     })
   }
 
-  return next({ ctx: { ...ctx, role } })
+  return next({ ctx: { role } })
 })
 
 // Every read requires a session; mutations additionally require MANAGER or ADMIN.
@@ -89,7 +96,7 @@ export const authedProcedure = protectedProcedure
 
 // Destructive operations are reserved for administrators.
 export const adminProcedure = base.use(requireUser).use(({ ctx, next }) => {
-  const role = (ctx.user as SessionUser).role ?? "VIEWER"
+  const role = ctx.user.role ?? "VIEWER"
 
   if (role !== "ADMIN") {
     throw new TRPCError({
@@ -98,7 +105,7 @@ export const adminProcedure = base.use(requireUser).use(({ ctx, next }) => {
     })
   }
 
-  return next({ ctx: { ...ctx, role } })
+  return next({ ctx: { role } })
 })
 
 /**

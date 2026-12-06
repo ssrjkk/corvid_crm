@@ -51,6 +51,20 @@ export async function seedCompany() {
   })
 }
 
+/**
+ * Автор записей. `makeCaller` выдаёт сессию с `baseUser.id`, и пока этого
+ * пользователя нет в таблице, любая строка с автором падает на внешний ключ
+ * (в живой установке сессия всегда указывает на существующего пользователя —
+ * здесь воспроизводим то же инвариантное состояние, а не обходим проверку).
+ */
+export async function seedAuthor() {
+  return prisma.user.upsert({
+    where: { id: baseUser.id },
+    update: {},
+    create: { ...baseUser },
+  })
+}
+
 const baseUser = {
   id: "test-user",
   name: "Тест Пользователь",
