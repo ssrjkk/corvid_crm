@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { makeCaller, resetDb, seedStages } from "../helpers"
+import { LIMITS } from "@/server/validation"
+import { makeCaller, resetDb, seedAuthor, seedStages } from "../helpers"
 
 const admin = makeCaller("ADMIN")
 const manager = makeCaller("MANAGER")
@@ -11,6 +12,7 @@ let contactId: string
 
 beforeAll(async () => {
   await resetDb()
+  await seedAuthor()
   await seedStages()
   const company = await admin.companies.create({ name: "ООО Агрегатор" })
   companyId = company.id
@@ -86,7 +88,14 @@ describe("activities.getAll + delete", () => {
     await expect(manager.activities.delete({ id: act.id })).rejects.toMatchObject({
       code: "FORBIDDEN",
     })
-    await expect(admin.activities.delete({ id: act.id })).resolves.toBeDefined()
+    // Позитивный контроль до удаления: запись обязана быть видна в ленте,
+    // иначе «исчезла» стало бы истиной про запись, которой там и не было.
+    const feedBefore = await viewer.activities.getAll()
+    expect(feedBefore.items.some((row) => row.id === act.id), "запись не попала в первую страницу ленты").toBe(true)
+    const removed = await admin.activities.delete({ id: act.id })
+    expect(removed.id).toBe(act.id)
+    const feed = await viewer.activities.getAll()
+    expect(feed.items.some((row) => row.id === act.id)).toBe(false)
   })
 })
 
@@ -126,5 +135,34 @@ describe("projects.getAll / getById / update (даты)", () => {
     await expect(
       viewer.projects.update({ id: projectId, status: "COMPLETED" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" })
+  })
+})
+
+describe("activities.create — автор и размер содержания", () => {
+  // Замер production-сервера: созданная через API заметка приходила с
+  // `userId: null`, поэтому «Автор: …» в таймлайне (src/components/detail/
+  // activity-timeline.tsx) не появлялся никогда — история сделки не имеет
+  // автора. И второе: содержание ограничивалось лимитом ЗАГОЛОВКА (200), а не
+  // лимитом текста (2000), то есть абзац звонка не помещался.
+  it("заметка помнит, кто её написал", async () => {
+    const act = await admin.activities.create({ content: "Кто звонил" })
+    expect(act.userId).toBe("test-user")
+    const found = await admin.activities.getAll()
+    const row = found.items.find((item) => item.id === act.id)
+    expect(row?.user?.name).toBe("Тест Пользователь")
+  })
+
+  it("содержание принимает абзац", async () => {
+    const note = "Переговоры о поставке. ".repeat(86)
+    expect(note.length).toBeGreaterThan(LIMITS.title)
+    expect(note.length).toBeLessThanOrEqual(LIMITS.text)
+    const act = await admin.activities.create({ content: note.trim() })
+    expect(act.content.length).toBeGreaterThan(LIMITS.title)
+  })
+
+  it("сверх LIMITS.text — отказ по-русски, а не обрезка", async () => {
+    await expect(
+      admin.activities.create({ content: "x".repeat(LIMITS.text + 1) })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: /до 2000 символов/ })
   })
 })

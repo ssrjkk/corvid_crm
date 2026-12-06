@@ -20,9 +20,12 @@ import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
 import { saveCsvText } from "@/lib/csv"
-import { dateOnlyAnchor } from "@/lib/labels"
+import { dateOnlyAnchor, projectStatusLabels, statusFilterItems } from "@/lib/labels"
 import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT, PICKER_INPUT } from "@/lib/list-limits"
 import { ListPagination } from "@/components/list-pagination"
+
+// Метки фильтра = метки бейджа: список проектов не может звать статус иначе, чем карточка.
+const projectStatusOptions = statusFilterItems(projectStatusLabels)
 
 export default function ProjectsPage() {
   const { canWrite, canDelete } = usePermissions()
@@ -146,27 +149,17 @@ export default function ProjectsPage() {
                   setStatusFilter(next)
                   setSkip(0)
                 }}
-                items={{
-                  ALL: "Все статусы",
-                  PLANNING: "Планирование",
-                  IN_PROGRESS: "В работе",
-                  REVIEW: "На проверке",
-                  COMPLETED: "Завершён",
-                  ON_HOLD: "Приостановлен",
-                  CANCELLED: "Отменён",
-                }}
+                items={projectStatusOptions}
               >
                 <SelectTrigger id="projects-status-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ALL">Все статусы</SelectItem>
-                  <SelectItem value="PLANNING">Планирование</SelectItem>
-                  <SelectItem value="IN_PROGRESS">В работе</SelectItem>
-                  <SelectItem value="REVIEW">На проверке</SelectItem>
-                  <SelectItem value="COMPLETED">Завершён</SelectItem>
-                  <SelectItem value="ON_HOLD">Приостановлен</SelectItem>
-                  <SelectItem value="CANCELLED">Отменён</SelectItem>
+                  {Object.entries(projectStatusOptions).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -253,7 +246,7 @@ export default function ProjectsPage() {
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={createProject.isPending || !dealId}>
-                  {createProject.isPending ? "Создание..." : "Создать"}
+                  {createProject.isPending ? "Создание…" : "Создать"}
                 </Button>
               </DialogFooter>
             </form>

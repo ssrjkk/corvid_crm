@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
+import { prisma } from "@/lib/prisma"
 import { trpcToastMessage } from "@/server/error-format"
 import { makeCaller, resetDb, seedStages } from "../helpers"
 
@@ -57,7 +58,12 @@ describe("pipeline: управление этапами", () => {
     expect(trpcToastMessage(busyError as { code: string; message: string })).toMatch(/сделок/)
 
     const empty = await admin.pipeline.createStage({ name: "Пустой" })
-    await expect(admin.pipeline.deleteStage({ id: empty.id })).resolves.toBeDefined()
+    const removed = await admin.pipeline.deleteStage({ id: empty.id })
+    expect(removed.id).toBe(empty.id)
+    // «Удалилось» проверяется списком: этап, переживший delete, показал бы себя
+    // на доске, а тест остался бы зелёным.
+    const afterDelete = await admin.pipeline.getStages()
+    expect(afterDelete.some((stage) => stage.id === empty.id)).toBe(false)
     // Устаревшая вкладка: этап уже удалён → понятный NOT_FOUND, не INTERNAL.
     await expect(admin.pipeline.deleteStage({ id: empty.id })).rejects.toMatchObject({
       code: "NOT_FOUND",
@@ -98,12 +104,15 @@ describe("pipeline: управление этапами", () => {
 
   it("статус сделки определяется типом этапа, а не его именем", async () => {
     const admin = makeCaller("ADMIN")
-    const won = (await admin.pipeline.getStages()).find((stage) => stage.kind === "WON")
-    expect(won).toBeDefined()
+    const wonStages = (await admin.pipeline.getStages()).filter((s) => s.kind === "WON")
+    // Ровно один WON: при двух `find` брал бы первый из них, и проверка «тип
+    // этапа задаёт статус» зависела бы от порядка строк, а не от контракта сида.
+    expect(wonStages).toHaveLength(1)
+    const won = wonStages[0]
     // Переименовываем успешный этап — WON не должен потеряться.
-    await admin.pipeline.updateStage({ id: won!.id, name: "Успешно закрыта" })
+    await admin.pipeline.updateStage({ id: won.id, name: "Успешно закрыта" })
     const deal = await admin.deals.create({ title: "Проверка типа этапа" })
-    const moved = await admin.deals.updateStage({ id: deal.id, stageId: won!.id })
+    const moved = await admin.deals.updateStage({ id: deal.id, stageId: won.id })
     expect(moved.status).toBe("WON")
     expect(moved.closedAt).not.toBeNull()
   })
@@ -134,5 +143,53 @@ describe("deals.tags", () => {
 
     const updated = await admin.deals.update({ id: deal.id, tags: "vip" })
     expect(updated.tags).toBe("vip")
+  })
+})
+
+describe("pipeline: имя этапа как ограничение базы", () => {
+  // Волна B: проверка в роутере читает список этапов до вставки, поэтому два
+  // параллельных createStage проходили оба и воронка получала два «Договора».
+  // Теперь дубль упирается в PipelineStage_name_key.
+  it("параллельные createStage: один проходит, второй CONFLICT, строка одна", async () => {
+    const admin = makeCaller("ADMIN")
+    const settled = await Promise.allSettled([
+      admin.pipeline.createStage({ name: "Квалификация" }),
+      admin.pipeline.createStage({ name: "Квалификация" }),
+    ])
+    const outcomes = settled.map((r) =>
+      r.status === "fulfilled" ? "OK" : ((r.reason as { code?: string }).code ?? "?"),
+    )
+    expect(outcomes.filter((o) => o === "OK"), `исходы: ${outcomes}`).toEqual(["OK"])
+    expect(outcomes.filter((o) => o === "CONFLICT"), `исходы: ${outcomes}`).toEqual(["CONFLICT"])
+    expect(await prisma.pipelineStage.count({ where: { name: "Квалификация" } })).toBe(1)
+  })
+
+  it("конфликт даёт то же русское сообщение, что и последовательный дубль", async () => {
+    const admin = makeCaller("ADMIN")
+    const error = await admin.pipeline
+      .createStage({ name: "Квалификация" })
+      .then(() => null, (e: Error) => e)
+    expect(error).not.toBeNull()
+    expect(error?.message).toBe("Этап с таким названием уже есть")
+    expect(trpcToastMessage(error ?? undefined)).toBe("Этап с таким названием уже есть")
+  })
+
+  it("прямая вставка дубликата мимо роутера упирается в индекс (P2002)", async () => {
+    await prisma.pipelineStage.create({ data: { name: "Двойник" } })
+    await expect(prisma.pipelineStage.create({ data: { name: "Двойник" } })).rejects.toMatchObject({
+      code: "P2002",
+    })
+  })
+
+  it("регистр различает база, но не роутер: «Аналитика» и «аналитика»", async () => {
+    // Граница зафиксирована замером: индекс SQLite чувствителен к регистру, а
+    // assertStageNameFree — нет. Оставлять «оплата» рядом с «Аналитика» нельзя,
+    // поэтому задерживает именно проверка в роутере, а не база.
+    const admin = makeCaller("ADMIN")
+    await admin.pipeline.createStage({ name: "Аналитика" })
+    await expect(admin.pipeline.createStage({ name: "аналитика" })).rejects.toMatchObject({
+      code: "CONFLICT",
+    })
+    expect(await prisma.pipelineStage.count({ where: { name: "аналитика" } })).toBe(0)
   })
 })

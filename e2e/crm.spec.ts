@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
+import robotsHandler from "../src/app/robots"
 import { dealStatusLabels, formatMoney, formatMonthLabel } from "../src/lib/labels"
 import { CSP_HEADER, SRI_ALGORITHM } from "../next.config"
 import { listAll, unwrap } from "./trpc-list"
@@ -54,6 +55,23 @@ test.describe("Публичные страницы и гость", () => {
     await page.getByRole("button", { name: "Войти" }).click()
     // Регресс V25: better-auth ошибки локализованы (было "Invalid email or password").
     await expect(page.getByText("Неверная почта или пароль")).toBeVisible()
+    await expect(page).toHaveURL(/\/sign-in/)
+  })
+
+  test("запрос, который не дошёл, не оставляет кнопку занятой навсегда", async ({ page }) => {
+    // Волна UI/state: `setLoading(false)` стояло только в колбэке `onError`.
+    // У брошенного fetch объекта ошибки better-auth нет — колбэк не вызывается,
+    // и кнопка оставалась «Вход…» заблокированной до перезагрузки страницы:
+    // ни причины отказа, ни возможности повторить.
+    await page.route("**/api/auth/sign-in/email", (route) => route.abort("connectionreset"))
+    await page.goto("/sign-in")
+    await page.getByPlaceholder("Email").fill("test@corvid.dev")
+    await page.getByPlaceholder("Пароль").fill("Test12345!")
+    await page.getByRole("button", { name: "Войти" }).click()
+    await expect(page.getByText("Ошибка аутентификации. Попробуйте ещё раз")).toBeVisible()
+    // Кнопка снова «Войти» и доступна — форма пригодна к повторной попытке.
+    await expect(page.getByRole("button", { name: "Войти" })).toBeEnabled()
+    await expect(page.getByRole("button", { name: "Вход…" })).toHaveCount(0)
     await expect(page).toHaveURL(/\/sign-in/)
   })
 
@@ -161,13 +179,30 @@ test.describe("Публичные страницы и гость", () => {
     expect(og.status()).toBe(200)
     expect(og.headers()["content-type"]).toContain("image/png")
 
-    // Приватная зона закрыта от индексации, лендинг открыт.
+    // Приватная зона закрыта от индексации, лендинг открыт. Две точечные
+    // проверки (`/dashboard`, `/sign-in`) ловили только полное отсутствие
+    // файла: `/leads` выпал из списка и выглядел зелёным. Юнит-гейт
+    // `tests/unit/robots-routes.test.ts` сверяет список с диском, этот шаг
+    // закрывает вторую половину — собранный сервер отдаёт ровно тот список,
+    // а не его часть.
     const robots = await request.get("/robots.txt")
     expect(robots.status()).toBe(200)
     const robotsText = await robots.text()
-    expect(robotsText).toContain("Disallow: /dashboard")
-    expect(robotsText).toContain("Disallow: /sign-in")
+    const rules = robotsHandler().rules as unknown as { disallow: string[] }[]
+    const disallow = rules[0].disallow
+    expect(disallow.length).toBeGreaterThanOrEqual(13)
+    for (const prefix of disallow) {
+      expect(robotsText, `сервер не отдаёт Disallow: ${prefix}`).toContain(`Disallow: ${prefix}`)
+    }
     expect(robotsText).not.toContain("Disallow: /$")
+  })
+
+  // Гостевой экран: `/sign-in` доступен без сессии, поэтому заголовок вкладки
+  // проверяется именно здесь — в авторизованном описании редирект не даст
+  // увидеть именно страницу входа.
+  test("страница входа названа входом, а не лендингом", async ({ page }) => {
+    await page.goto("/sign-in")
+    await expect(page).toHaveTitle("Вход · Corvid CRM")
   })
 
   // V39: публичный sign-up выключен в better-auth навсегда — аккаунты
@@ -202,6 +237,70 @@ test.describe("Авторизованная зона (сессия из setup-п
     await page.goto("/dashboard")
     await expect(page.getByRole("heading", { name: "Дашборд" })).toBeVisible()
     await expect(page.getByText("На сумму")).toBeVisible()
+  })
+
+  /**
+   * Заголовки вкладок, обход клавиатурой и семантика меню (волна публичных
+   * границ).
+   *
+   * Гейты `tests/unit/route-titles.test.ts` и `tests/unit/theme-color.test.ts`
+   * читают дерево — то есть проверяют намерение. Здесь проверяется то, что
+   * видит браузер: собранный сервер отдаёт свой заголовок на каждый раздел,
+   * а первый Tab с чистого экрана уходит в обходной переход, а не в пункты
+   * меню.
+   */
+  test("разделы различимы по заголовку вкладки", async ({ page }) => {
+    const titles = new Map<string, string>()
+    for (const [route, label] of [
+      ["/dashboard", "Дашборд"],
+      ["/invoices", "Счета"],
+      ["/tasks/board", "Доска задач"],
+    ] as const) {
+      await page.goto(route)
+      await expect(page, `${route}: вкладка не названа разделом`).toHaveTitle(
+        `${label} · Corvid CRM`
+      )
+      titles.set(route, await page.title())
+    }
+    // Анти-вакуум: три разных экрана обязаны дать три разных строки — иначе
+    // проверка выше прошла бы и на едином наследуемом заголовке.
+    expect(new Set(titles.values()).size, `вкладки совпали: ${[...titles.values()].join(" | ")}`).toBe(
+      3
+    )
+  })
+
+  test("первый Tab ведёт в обходной переход, Enter — в содержимое", async ({ page }) => {
+    await page.goto("/dashboard")
+    await page.keyboard.press("Tab")
+    const skip = page.getByRole("link", { name: "К основному содержимому" })
+    await expect(skip, "первый фокус — не на обходном переходе").toBeFocused()
+    await expect(skip).toBeVisible()
+    await page.keyboard.press("Enter")
+    await expect(page).toHaveURL(/#main$/)
+    // Критерий — куда идёт следующий Tab, а не `document.activeElement`: замер
+    // на собранном сервере показал, что после перехода по фрагменту Chromium
+    // оставляет activeElement на `<body>` и лишь переносит точку обхода. То
+    // есть проверка «фокус стал #main» красная на исправленном коде, а вот эта
+    // — красная ровно тогда, когда пользователю снова придётся идти через меню.
+    await page.keyboard.press("Tab")
+    const where = await page.evaluate(() => {
+      const el = document.activeElement
+      return { inMain: !!el?.closest("#main"), inAside: !!el?.closest("aside") }
+    })
+    expect(where, `после обхода точка фокуса ушла в ${JSON.stringify(where)}`).toEqual({
+      inMain: true,
+      inAside: false,
+    })
+  })
+
+  test("меню разделов названо, группы — списки", async ({ page }) => {
+    await page.goto("/dashboard")
+    const menu = page.getByRole("navigation", { name: "Разделы" })
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole("link", { name: "Счета" })).toBeVisible()
+    // Подмена `<ul>` на `<div>` оставила бы тот же экран и те же ссылки, но
+    // группа перестала бы оглашаться — счёт списков ловит это, а axe нет.
+    expect(await menu.getByRole("list").count(), "группы меню перестали быть списками").toBe(5)
   })
 
   // Брендированная 404 живёт внутри авторизованной зоны: гость на том же
@@ -281,6 +380,21 @@ function queryError(page: Page, subject: string) {
   return page.getByRole("alert").filter({ hasText: `Не удалось загрузить ${subject}` })
 }
 
+/**
+ * Задержка вместо обрыва: `isError` наступает, когда сервер ответил плохо, а
+ * `isLoading` живёт всё время до первого байта. Именно в этом окне экран и врёт
+ * правдоподобным нулём — пустая CRM и незакрытый запрос выглядят одинаково.
+ */
+async function delayTrpcProc(page: Page, proc: string, ms: number) {
+  await page.route("**/api/trpc/**", async (route) => {
+    const path = new URL(route.request().url()).pathname
+    const names = (path.split("/api/trpc/")[1] ?? "").split(",")
+    if (!names.includes(proc)) return route.fallback()
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    await route.fallback()
+  })
+}
+
 test.describe("Состояния ошибок запросов (регресс W1)", () => {
   test("сбой deals.getAll — блок ошибки, а не «Сделок пока нет»; «Повторить» лечит", async ({ page }) => {
     await blockTrpcProc(page, "deals.getAll")
@@ -309,7 +423,60 @@ test.describe("Состояния ошибок запросов (регресс 
     await blockTrpcProc(page, "pipeline.getStages")
     await page.goto("/settings")
     await expect(page.getByText("Этапы воронки (—)")).toBeVisible({ timeout: 20_000 })
-    await expect(queryError(page, "этапы воронки")).toBeVisible()
+    // Таймаут не дефолтный: прочерк теперь закрывает и загрузку, поэтому он
+    // появляется раньше, чем TanStack израсходует ретраи (3 с backoff ≈ 7с).
+    // Ждём именно блок ошибки — иначе проверка спотыкается о собственное
+    // правдоподобное «—».
+    await expect(queryError(page, "этапы воронки")).toBeVisible({ timeout: 20_000 })
+  })
+})
+
+test.describe("Счётчики до ответа сервера (регресс волны UI)", () => {
+  const statCard = (page: Page, title: string) =>
+    page
+      .locator("[data-slot=card]")
+      .filter({ has: page.locator(`[data-slot=card-title]:text-is("${title}")`) })
+
+  test("пока сводка в пути — на карточках прочерк, а не ноль", async ({ page }) => {
+    await delayTrpcProc(page, "analytics.getSummary", 2500)
+    await page.goto("/dashboard")
+
+    // Окно «ещё не приехало» ловится до истечения задержки: если карточка
+    // успевает показать число, значит она показывает догадку, а не данные.
+    for (const title of ["Сделки", "Активные задачи", "Контакты", "Проекты в работе"]) {
+      const value = statCard(page, title).locator("[data-slot=card-content]")
+      await expect(value).toContainText("—", { timeout: 3_000 })
+      await expect(value).not.toContainText("0")
+    }
+    await expect(page.getByText(/^На сумму/)).toHaveCount(0)
+
+    // Прочерк — не приговор: как только сводка пришла, числа обязаны появиться.
+    await expect(statCard(page, "Сделки").locator("[data-slot=card-content]")).not.toContainText(
+      "—",
+      { timeout: 25_000 }
+    )
+    await expect(page.getByText(/^На сумму/).first()).toBeVisible()
+  })
+
+  test("пока этапы и поля в пути — их счётчики пусты, а не нулевые", async ({ page }) => {
+    // Оба запроса задерживаются отдельно: `page.route` на один путь складывается
+    // через `fallback()`, поэтому второй обработчик не глушит первый.
+    await delayTrpcProc(page, "pipeline.getStages", 2500)
+    await delayTrpcProc(page, "customFields.getAll", 2500)
+    await page.goto("/settings")
+    await expect(page.getByText("Этапы воронки (—)")).toBeVisible({ timeout: 3_000 })
+    await expect(page.getByText("Этапы воронки (0)")).toHaveCount(0)
+    await expect(page.getByText(/^Поля \(.+\): 0$/)).toHaveCount(0)
+    await expect(page.getByText(/^Поля \(.+\): —$/)).toBeVisible()
+
+    await expect(page.getByText("Этапы воронки (—)")).toBeHidden({ timeout: 25_000 })
+    // Число после ответа — любое, включая законный ноль: в демо-базе
+    // `customFields.getAll` действительно возвращает ноль полей (замер ci.db:
+    // CustomField = 0, PipelineStage = 5). Требование здесь — «прочерк ушёл и
+    // его заменило число», а не «чисел обязательно много».
+    await expect(page.getByText(/^Этапы воронки \(\d+\)$/)).toBeVisible()
+    await expect(page.getByText(/^Поля \(.+\): —$/)).toBeHidden()
+    await expect(page.getByText(/^Поля \(.+\): \d+$/)).toBeVisible()
   })
 })
 
@@ -742,7 +909,7 @@ test.describe("Конверсия заявки в контакт и сделку
 /**
  * Регресс #180 (переполнение сетки) и #169 (типографика заголовка записи).
  *
- * Замер 01.12.2026 на собранном артефакте (`.evidence/corvid-ui/180-before.log`):
+ * Замер 01.12.2026 на собранном артефакте; повторяется тестом ниже в этом файле:
  * неделимое название на /deals раскладывалось в карточке 315px по содержимому
  * 730px, правый край текста — 1011px при крае карточки 595px; на /projects —
  * 758px и 1039px. Заголовок физически лежал поверх соседней карточки.
@@ -865,7 +1032,7 @@ test.describe("Неделимый заголовок в сетке карточ�
  * Регресс #169, вторая половина: различимость статуса и этапа на карточке
  * записи и mono для технических значений.
  *
- * Замер probe 7 (`.evidence/corvid-ui/ui-probe7.json`) на карточке сделки:
+ * Замер computed-стилей на собранном дереве (карточка сделки, 01.12.2026):
  * «Открыта» (статус) и «Новая» (этап) давали идентичные bg rgb(243,241,235) и
  * fg rgb(47,54,64) — два одинаковых серых пилля, из которых нельзя было понять,
  * где статус, где этап. Email на деталях рвался посреди домена, потому что
@@ -999,16 +1166,16 @@ test.describe("Статус против этапа и mono для адресо�
  * Регресс #168: на 390px содержательная ссылка обязана быть кликабельной целиком,
  * а обрезанное значение — читаться полностью.
  *
- * Замер 01.12.2026 (`.evidence/corvid-ui/168-scan-before.log`, 12 маршрутов при
- * 390×844, hasTouch): 113 интерактивных элементов ниже 44px и 12 ниже 24px — а
+ * Замер 01.12.2026 до правки на собранном дереве — обход 12 маршрутов при
+ * 390×844 с hasTouch: 113 интерактивных элементов ниже 44px и 12 ниже 24px. А
  * 24px это уже пол WCAG 2.5.8 (AA), не «желательные 44» из HIG: заголовок
  * карточки 22px, URL 20px, «Перейти к задачам» 126×20, INV-0001 73×20, метка
- * сделки на доске 184×16. Плюс `168-trunc-probe.js`: на /tasks карточка 358px
+ * сделки на доске 184×16. Плюс проба переполнения: на /tasks карточка 358px
  * с `<span>Сделка: …</span>` шириной 456px давала documentElement.scrollWidth
  * 497 при вьюпорте 390 — страница жила в горизонтальном скролле.
  *
- * После фикса (те же скрипты, `168-scan-sub24-fixed.log` и
- * `168-trunc-after2.log`): ниже 24px — 0 элементов на 12 маршрутах, обрезанных
+ * После фикса (тот же обход и та же проба переполнения):
+ * ниже 24px на 12 маршрутах — 0 элементов, обрезанных
  * без title — 0, горизонтального переполнения — 0. Ниже 44px остаются только
  * кнопки обвязки (`[data-slot="button"]`, 28–32px), которые AA проходят; они
  * исключены из замера сознательно и зафиксированы в SKILL.md, а не подогнаны
@@ -1020,7 +1187,7 @@ test.describe("Статус против этапа и mono для адресо�
  * выдавал 14 фантомных пунктов меню вместо реальных нарушений.
  *
  * Гейт доказан пятью мутациями, каждая — на реальном `next build`
- * (логи `.evidence/corvid-ui/168-mut-M9-e2e.log` … `168-mut-M13-e2e.log`):
+ * (подсадки M9–M13; красные сообщения приведены ниже, сняты этим же гейтом):
  * убрать `max-md:py-3` у заголовка карточки → «/deals: ссылки ниже 44px:
  * [{"label":"E2E168 Краткая","h":22}…]»; убрать `max-md:whitespace-normal` у
  * адресной ссылки → «URL обрезан многоточием» (431px вместо ≤1); убрать
@@ -1032,12 +1199,12 @@ test.describe("Статус против этапа и mono для адресо�
  * М13 закрывает тот класс, который первые четыре пропускали: отступ,
  * возвращённый на `-webkit-line-clamp`-бокс, даёт высоту 68px при clamp=2 —
  * тап-таргет формально ≥44px, но `line-clamp` режет по padding-edge, и третья
- * строка заголовка дорисовывалась поверх бейджа «Открыта» (`168-shot-deals.png`
- * до фикса, `168-clamp-probe.log`). Селектор высоты этого не видит, поэтому
+ * строка заголовка дорисовывалась поверх бейджа «Открыта» (скриншот /deals
+ * до фикса, замер геометрии). Селектор высоты этого не видит, поэтому
  * проверяется сам инвариант: у зажатого бокса нет своего вертикального отступа,
  * а высота не больше clamp × line-height.
- * На восстановленном дереве тот же прогон зелёный (`168-green-final.log`,
- * после M13 — `168-green-clampgate.log` и `168-green-M13-restore.log`).
+ * На восстановленном дереве тот же прогон зелёный (контрольные прогоны
+ * после M13 и возврата правки — до подсадки и после неё).
  */
 const P168 = "E2E168"
 const P168_LONG_WORD = "НеделимоеОченьДлинноеНазваниеСделкиКотороеНеПомещаетсяВСтолбик"
@@ -1094,9 +1261,9 @@ const measureMobileLayout = () => {
   }
   // line-clamp режет геометрию по padding-edge: собственный вертикальный отступ у
   // зажатого бокса открывает следующую строку ВНУТРИ его же высоты, и текст ложится
-  // на соседа (замер 01.12.2026, `168-clamp-probe.log`: clamp=2, h=68 при
+  // на соседа (замер 01.12.2026 на собранном дереве: clamp=2, h=68 при
   // padTop=padBottom=12px — третья строка заголовка влезала на бейдж «Открыта»,
-  // `168-shot-deals.png`). Range.getClientRects() при этом молчит: он отдаёт
+  // снимок /deals). Range.getClientRects() при этом молчит: он отдаёт
   // расчётные прямоугольники строк независимо от клипа, поэтому «напечатано 4–5
   // строк» не сигнал. Значит инвариант механический: у зажатого бокса нет своего
   // py, а высота не больше clamp × line-height.

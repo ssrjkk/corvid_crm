@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Corvid CRM — своя воронка, свои поля, свои счета</title>
-<meta name="description" content="Corvid CRM — CRM для фриланса на вашем сервере: сделки с полями под ваш бизнес, счета с печатной формой, задачи, аналитика. 540 автотеста и 78 e2e держат цифры честными.">
+<meta name="description" content="Corvid CRM — CRM для фриланса на вашем сервере: сделки с полями под ваш бизнес, счета с печатной формой, задачи, аналитика. 625 автотестов и 85 e2e держат цифры честными.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Corvid CRM">
 <meta property="og:title" content="Corvid CRM — своя воронка, свои поля, свои счета">
@@ -14,7 +14,7 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:locale" content="ru_RU">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Corvid CRM — своя воронка, свои поля, свои счета">
 <meta name="twitter:description" content="CRM для фриланса на своём сервере: кастомные поля, своя воронка, счета с печатью, мультивалютная аналитика.">
 <meta name="twitter:image" content="https://ssrjkk.github.io/corvid_crm/og-card.png">
@@ -167,15 +167,15 @@ footer a:hover{color:var(--petrol-ink);text-decoration:underline}
         <p class="lead">Corvid ставится на ваш сервер и ведёт дела фрилансера:
         сделки с <b>кастомными полями под ваш бизнес</b> — недвижимость, автосервис,
         студия или что угодно ещё, — счета с печатной формой, задачи и аналитика.
-        <b>540 автотеста и 78 e2e</b> проверяют каждую цифру на каждый push.</p>
+        <b>625 автотестов и 85 e2e</b> проверяют каждую цифру на каждый push.</p>
         <div class="cta">
           <a class="btn solid" href="https://github.com/ssrjkk/corvid_crm">Склонировать и запустить</a>
           <a class="btn ghost" href="https://github.com/ssrjkk/corvid_crm#readme">Как это устроено</a>
         </div>
       </div>
       <figure class="shot">
-        <img src="screenshots/pipeline.png" width="2880" height="1928" loading="eager"
-          alt="Скриншот воронки Corvid: этапы Новая, Переговоры, Договор, Выиграна, Проиграна с карточками сделок и суммами">
+        <img src="screenshots/pipeline.png" width="2880" height="1800" loading="eager"
+          alt="Скриншот воронки Corvid: этапы Новая, Переговоры, Договор, Выиграна, Проиграна со сделкой демо-набора и её суммой">
         <figcaption>воронка сделок — реальный интерфейс, демо-набор db:seed-demo</figcaption>
       </figure>
     </div>
@@ -206,12 +206,12 @@ footer a:hover{color:var(--petrol-ink);text-decoration:underline}
       <p class="intro">Скриншоты сняты с работающего приложения (демо-набор db:seed-demo), без мокапов и фотошопа.</p>
       <figure class="shot" style="max-width:980px">
         <img src="screenshots/invoice.png" width="2880" height="1800" loading="lazy"
-          alt="Скриншот счёта INV-0001 в Corvid: клиент ООО Аврора, позиция «Разработка CRM — этап 1», итого 45 000 ₽, статус Оплачен">
-        <figcaption>счёт INV-0001 · ООО Аврора · 45 000 ₽ · статус «Оплачен» · кнопка «Печать / PDF»</figcaption>
+          alt="Скриншот счёта INV-0001 в Corvid: клиент Кофейня «Ромашка», позиции «Дизайн главной страницы» и «Вёрстка и валидация», итого 60 000 ₽, статус Черновик">
+        <figcaption>счёт INV-0001 · Кофейня «Ромашка» · 60 000 ₽ · статус «Черновик» · кнопка «Печать / PDF»</figcaption>
       </figure>
       <figure class="shot" style="max-width:980px;margin-top:28px">
         <img src="screenshots/dashboard.png" width="2880" height="1800" loading="lazy"
-          alt="Скриншот дашборда Corvid: сводка сделок и задач, воронка продаж и график выручки по месяцам">
+          alt="Скриншот дашборда Corvid: сводка сделок и задач, воронка продаж и блок выручки по месяцам">
         <figcaption>дашборд · сводка дня, выручка по месяцам, валюты не смешиваются</figcaption>
       </figure>
     </section>
@@ -235,8 +235,8 @@ footer a:hover{color:var(--petrol-ink);text-decoration:underline}
       <h2 id="h-proof">Проверено, а не обещано</h2>
       <p class="intro">Каждое число ниже проверяет CI на каждый push в main.</p>
       <div class="proof">
-        <div class="pf"><b>540</b><span>тестов Vitest: контракты, транзакции, роли, деньги</span></div>
-        <div class="pf"><b>78</b><span>сценариев Playwright e2e в реальном браузере</span></div>
+        <div class="pf"><b>625</b><span>тестов Vitest: контракты, транзакции, роли, деньги</span></div>
+        <div class="pf"><b>85</b><span>сценариев Playwright e2e в реальном браузере</span></div>
         <div class="pf"><b>0</b><span>serious a11y-нарушений по axe-core</span></div>
         <div class="pf"><b>0</b><span>high/critical по npm audit (и в prod-дереве)</span></div>
       </div>

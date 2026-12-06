@@ -109,43 +109,48 @@ export const invoicesRouter = router({
     )
     .mutation(async ({ input }) => {
       // Номер: максимальный суффикс + 1 (не count — после удаления счёта
-      // count выдавал уже занятый номер). При гонке двух create — ретрай
-      // с пересчётом максимума, иначе UNIQUE-конфликт доходил бы до тоста
-      // как «Внутренняя ошибка».
-      return createInvoiceWithNumber(
-        3,
-        async () => {
-          const existing = await prisma.invoice.findMany({ select: { number: true } })
-          const max = existing.reduce(
-            (highest, invoice) => Math.max(highest, parseInvoiceSequence(invoice.number)),
-            0
-          )
-          return formatInvoiceNumber(max + 1)
-        },
-        (number) =>
-          prisma.invoice.create({
-            data: {
-              number,
-              currency: input.currency,
-              // Итог пишется один раз вместе с позициями (W4): список, печать и
-              // сводка показывают одно число, а не пересобирают его из строк.
-              total: invoiceTotal(input.items),
-              note: input.note,
-              dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
-              companyId: input.companyId,
-              contactId: input.contactId,
-              dealId: input.dealId,
-              items: {
-                create: input.items.map((item, index) => ({
-                  name: item.name,
-                  qty: item.qty,
-                  price: item.price,
-                  position: index,
-                })),
+      // count выдавал уже занятый номер). Чтение максимума и вставка закрыты в
+      // одну транзакцию: без неё N параллельных create читают один и тот же
+      // максимум, а бюджета ретрая (3 попытки) не хватает, чтобы очередь
+      // рассосалась. Замер 06.12.2026 до правки: 8 параллельных create, у
+      // последнего TRPCError CONFLICT «Такая запись уже существует» вместо
+      // счёта. Ретрай оставлен как страховка — пересчёт дешевле нового окна.
+      return prisma.$transaction(async (tx) =>
+        createInvoiceWithNumber(
+          3,
+          async () => {
+            const existing = await tx.invoice.findMany({ select: { number: true } })
+            const max = existing.reduce(
+              (highest, invoice) => Math.max(highest, parseInvoiceSequence(invoice.number)),
+              0
+            )
+            return formatInvoiceNumber(max + 1)
+          },
+          (number) =>
+            tx.invoice.create({
+              data: {
+                number,
+                currency: input.currency,
+                // Итог пишется один раз вместе с позициями (W4): список, печать и
+                // сводка показывают одно число, а не пересобирают его из строк.
+                total: invoiceTotal(input.items),
+                note: input.note,
+                dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
+                companyId: input.companyId,
+                contactId: input.contactId,
+                dealId: input.dealId,
+                items: {
+                  create: input.items.map((item, index) => ({
+                    name: item.name,
+                    qty: item.qty,
+                    price: item.price,
+                    position: index,
+                  })),
+                },
               },
-            },
-            include: { items: true, company: true, contact: true, deal: true },
-          })
+              include: { items: true, company: true, contact: true, deal: true },
+            })
+        )
       )
     }),
 

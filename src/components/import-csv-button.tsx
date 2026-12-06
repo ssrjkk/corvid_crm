@@ -11,6 +11,10 @@ import { Button } from "@/components/ui/button"
  * и возвращает input мутации; ошибки отдельных строк не прерывают импорт.
  */
 export const MAX_CSV_BYTES = 5 * 1024 * 1024 // защита от гигантских файлов
+// Мегабайты в тексте ошибки выводятся из константы: иначе при смене потолка
+// тост продолжал бы обещать прежний лимит (README от этого уже guarded
+// гейтом docs-counters, а UI — нет).
+const MAX_CSV_MB = MAX_CSV_BYTES / (1024 * 1024)
 export function ImportCsvButton({
   importRow,
   onDone,
@@ -25,7 +29,7 @@ export function ImportCsvButton({
 
   const handleFile = async (file: File) => {
     if (file.size > MAX_CSV_BYTES) {
-      toast.error("Файл слишком большой (лимит 5 МБ)")
+      toast.error(`Файл слишком большой (лимит ${MAX_CSV_MB} МБ)`)
       if (inputRef.current) inputRef.current.value = ""
       return
     }

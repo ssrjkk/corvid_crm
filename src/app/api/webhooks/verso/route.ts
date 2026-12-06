@@ -1,11 +1,11 @@
 import { prisma } from "@/lib/prisma"
-import { WEBHOOK_WINDOW, RATE_LIMIT_MESSAGE, clientKey, consume } from "@/lib/rate-limit"
+import { WEBHOOK_WINDOW, WEBHOOK_GLOBAL_WINDOW, RATE_LIMIT_MESSAGE, clientKey, consume } from "@/lib/rate-limit"
 import { isUniqueViolation } from "@/server/invoice-number"
 import {
-  WEBHOOK_MAX_BODY_BYTES,
   declaredTooLarge,
   leadMessage,
   parseSubmissionEvent,
+  readCappedBody,
   verifySignature,
   type LeadDraft,
 } from "@/lib/verso-webhook"
@@ -57,17 +57,20 @@ async function recordNotifyFailure(sourceEventId: string, status: string, reason
 
 async function handle(req: Request): Promise<Response> {
   // Потолок потока — первым, до чтения тела и до HMAC: смысл именно в том,
-  // чтобы отказ не стоил ни байтов, ни криптографии. Ключ — адрес из
-  // заголовка, он подделываем, поэтому это потолок для одного источника,
-  // а не замена подписи (src/lib/rate-limit.ts).
-  const gate = consume("webhook-verso", clientKey(req.headers), WEBHOOK_WINDOW)
-  if (!gate.allowed) {
+  // чтобы отказ не стоил ни байтов, ни криптографии. Два окна: по адресу
+  // (честная справедливость для легитимного источника) и глобальное (его не
+  // обойти перебором заголовка — src/lib/rate-limit.ts).
+  const blocked = [
+    consume("webhook-verso", clientKey(req.headers), WEBHOOK_WINDOW),
+    consume("webhook-verso:global", "*", WEBHOOK_GLOBAL_WINDOW),
+  ].find((gate) => !gate.allowed)
+  if (blocked) {
     return new Response(JSON.stringify({ error: RATE_LIMIT_MESSAGE }), {
       status: 429,
       headers: {
         "content-type": "application/json; charset=utf-8",
         "cache-control": "no-store",
-        "retry-after": String(Math.ceil(gate.retryAfterMs / 1000)),
+        "retry-after": String(Math.ceil(blocked.retryAfterMs / 1000)),
       },
     })
   }
@@ -80,15 +83,16 @@ async function handle(req: Request): Promise<Response> {
     return json(500, { error: "Webhook secret is not configured" })
   }
 
-  // Отказ до чтения тела: заголовок подделываем, поэтому это экономия, а
-  // настоящая граница — `Buffer.byteLength` ниже.
+  // Отказ до чтения тела: заголовок можно подделать, поэтому это экономия, а
+  // настоящая граница — потолок в `readCappedBody`, который останавливает само
+  // чтение (замер: `req.text()` буферил 6 МБ целиком и отвечал 413 через 10.5 с).
   if (declaredTooLarge(req.headers.get("content-length"))) {
     return json(413, { error: "Payload too large" })
   }
-  const raw = await req.text()
-  // Заголовок можно подделать, байты — нет: проверка после чтения обязательна.
-  // Порог — WEBHOOK_MAX_BODY_BYTES (src/lib/verso-webhook.ts:17).
-  if (Buffer.byteLength(raw, "utf8") > WEBHOOK_MAX_BODY_BYTES) {
+  const raw = await readCappedBody(req)
+  // Байты, а не заявленный размер: порог — WEBHOOK_MAX_BODY_BYTES
+  // (src/lib/verso-webhook.ts:17).
+  if (raw === null) {
     return json(413, { error: "Payload too large" })
   }
 

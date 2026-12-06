@@ -29,13 +29,21 @@ export const activitiesRouter = router({
       z.object({
         type: z.nativeEnum(ActivityType).default(ActivityType.NOTE),
         title: optionalText(LIMITS.title),
-        content: requiredText("содержание"),
+        // Содержание заметки — текст, а не заголовок: лимит `title` обрезал
+        // абзац итогов звонка на 200 символах (замер: 201 символ → 400
+        // «Содержание — до 200 символов»).
+        content: requiredText("содержание", LIMITS.text),
         dealId: z.string().optional(),
         contactId: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
-      return prisma.activity.create({ data: input })
+    .mutation(async ({ input, ctx }) => {
+      // Автор пишется из сессии, а не из ввода: поле `userId` в схеме было бы
+      // подсказом, чью активность подделать. Без него таймлайн никогда не
+      // показывает «Автор: …» (src/components/detail/activity-timeline.tsx:44),
+      // и история сделки остаётся без лица. Вебхук verso пишет систему
+      // активность без автора — там пользователя нет по определению.
+      return prisma.activity.create({ data: { ...input, userId: ctx.user.id } })
     }),
 
   delete: adminProcedure

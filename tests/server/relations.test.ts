@@ -1,11 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { makeCaller, resetDb, seedCompany, seedStages } from "../helpers"
+import { makeCaller, resetDb, seedAuthor, seedCompany, seedStages } from "../helpers"
 
 let companyId: string
 let dealId: string
 
 beforeAll(async () => {
   await resetDb()
+  // Автор активностей: `activities.create` пишет userId из сессии, и без этой строки
+  // заметка падала на внешний ключ.
+  await seedAuthor()
   await seedStages()
   companyId = (await seedCompany()).id
   const admin = makeCaller("ADMIN")

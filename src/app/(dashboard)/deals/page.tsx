@@ -18,10 +18,13 @@ import { StatusBadge } from "@/components/status-badge"
 import { QueryError } from "@/components/query-error"
 import { ListPagination } from "@/components/list-pagination"
 import { saveCsvText } from "@/lib/csv"
-import { formatMoney, localDayBounds } from "@/lib/labels"
+import { dealStatusLabels, formatMoney, localDayBounds, statusFilterItems } from "@/lib/labels"
 import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT } from "@/lib/list-limits"
 import { usePermissions } from "@/lib/use-permissions"
 import { CustomFieldsEditor, collectCustomFields, type CustomFieldValues } from "@/components/custom-fields-editor"
+
+// Фильтр статуса список берёт те же метки, что бейдж строки и CSV-колонка.
+const dealStatusOptions = statusFilterItems(dealStatusLabels)
 
 export default function DealsPage() {
   const { canWrite, canDelete } = usePermissions()
@@ -157,21 +160,17 @@ export default function DealsPage() {
                   setStatusFilter(next)
                   setSkip(0)
                 }}
-                items={{
-                  ALL: "Все статусы",
-                  OPEN: "Открыта",
-                  WON: "Выиграна",
-                  LOST: "Проиграна",
-                }}
+                items={dealStatusOptions}
               >
                 <SelectTrigger id="deals-status-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ALL">Все статусы</SelectItem>
-                  <SelectItem value="OPEN">Открыта</SelectItem>
-                  <SelectItem value="WON">Выиграна</SelectItem>
-                  <SelectItem value="LOST">Проиграна</SelectItem>
+                  {Object.entries(dealStatusOptions).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -256,7 +255,7 @@ export default function DealsPage() {
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={createDeal.isPending}>
-                  {createDeal.isPending ? "Создание..." : "Создать"}
+                  {createDeal.isPending ? "Создание…" : "Создать"}
                 </Button>
               </DialogFooter>
             </form>

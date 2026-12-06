@@ -41,6 +41,41 @@ export function declaredTooLarge(contentLength: string | null): boolean {
 export type VerifyResult = { ok: true } | { ok: false; reason: string }
 
 /**
+ * Чтение тела с потолком по ФАКТИЧЕСКИМ байтам.
+ *
+ * `req.text()` сначала съедает весь поток: на замере 6 МБ без Content-Length
+ * обработчик отвечал 413 через ~10.5 с, прочитав все 6144 КБ. Для роута, за
+ * который можно платить только размер заявки, это значит «потолок не границы,
+ * а вежливость»: память процесса считается атакующим. Здесь поток останавливается
+ * на переходе лимита, недочитанный хвост отсекается `cancel()`.
+ *
+ * Возвращает null, если тело больше потолка. Склеивание через Buffer, а не через
+ * конкатенацию строк: UTF-8-последовательность может переехать границу чанка, и
+ * посимвольная декодировация каждого куска дала бы битые знаки.
+ */
+export async function readCappedBody(
+  req: Request,
+  maxBytes: number = WEBHOOK_MAX_BODY_BYTES,
+): Promise<string | null> {
+  if (!req.body) return ""
+  const reader = req.body.getReader()
+  const chunks: Buffer[] = []
+  let received = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!value) continue
+    received += value.byteLength
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+  }
+  return Buffer.concat(chunks, received).toString("utf8")
+}
+
+/**
  * Constant-time сверка подписи.
  *
  * Порядок именно такой: сначала наличие и форма заголовка (у `timingSafeEqual`

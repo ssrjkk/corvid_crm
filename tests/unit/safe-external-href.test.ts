@@ -4,11 +4,11 @@ import path from "node:path"
 import { safeExternalHref } from "@/lib/safe-href"
 
 /**
- * Каждый кейс — строка из живого замера ../.evidence/corvid-ui/href-resolve-probe.json
+ * Каждый кейс — строка живого замера разрешения href в браузере
  * (до правки), а не выдуманное ожидание: «grafit.studio» давал
  * http://localhost:3000/grafit.studio, «//evil.example/x» уходил на
  * http://evil.example/x, «data:text/html,<script>…» оставался в href.
- * «javascript:…» вырезает сам React 19 (js-href-probe.json), но узел всё равно
+ * «javascript:…» вырезает сам React 19 (замер того же дерева), но узел всё равно
  * оставался кликабельным и бросал ошибку во вкладке.
  */
 
@@ -23,6 +23,18 @@ describe("safeExternalHref (#170)", () => {
 
   it("protocol-relative закрепляется за https, а не за текущим протоколом", () => {
     expect(safeExternalHref("//evil.example/x")).toBe("https://evil.example/x")
+  })
+
+  it("пустой хост в protocol-relative — это текст, а не исключение", () => {
+    // Живое наблюдение: поле website принимает «//» как есть (companies.create
+    // отдаёт 200 и хранит "//"), а резолвер на этой ветке бросает
+    // ERR_INVALID_URL — то есть страница списка падает в error boundary вместо
+    // того чтобы показать не-ссылку. Инвариант функции: возвращает строку или
+    // null на ЛЮБОМ входе, бросать она не права.
+    for (const value of ["//", "///", "// ", "//\t", "http://", "https://"]) {
+      expect(() => safeExternalHref(value), JSON.stringify(value)).not.toThrow()
+      expect(safeExternalHref(value), JSON.stringify(value)).toBeNull()
+    }
   })
 
   it("разрешённые схемы проходят, нормализуясь URL-парсером", () => {
@@ -156,7 +168,7 @@ describe("Ни один href не получает пользовательск�
   })
 
   it("обе ветки — блочный бокс: inline + truncate распирает карточку на 360px", () => {
-    // Регресс, который поймал гейт crm.spec.ts:10 уже после починки #170: у
+    // Регресс, который поймал гейт crm.spec.ts:29 уже после починки #170: у
     // inline-элемента `overflow:hidden` и `text-overflow:ellipsis` не действуют
     // вовсе, а `white-space:nowrap` из `truncate` запрещает перенос. Замер
     // overflow-360-before.json: <a> rect 353px при 302px доступных,

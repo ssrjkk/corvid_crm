@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { createHmac } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { SIGNATURE_PREFIX, WEBHOOK_MAX_BODY_BYTES } from "@/lib/verso-webhook"
-import { RATE_LIMIT_MESSAGE, WEBHOOK_WINDOW, resetRateLimits } from "@/lib/rate-limit"
+import { RATE_LIMIT_MESSAGE, WEBHOOK_WINDOW, WEBHOOK_GLOBAL_WINDOW, resetRateLimits } from "@/lib/rate-limit"
 
 /**
  * Гейт Г2 (§4.2) — роут приёма на реальной тестовой SQLite (`file:./test.db`,
@@ -271,6 +271,41 @@ describe("отказы (§7.7)", () => {
     expect(await prisma.lead.count()).toBe(0)
   })
 
+  it("тело без Content-Length режется на потоке, а не буферится целиком", async () => {
+    // Тот же 413, что и выше, но заголовок заявить нельзя: тело прилетает
+    // кусками. Живой замер production-сервера (6 МБ по 64 КБ каждые 100 мс):
+    // ответ приходил через ~10.5 с, когда было отправлено все 6144 КБ — то есть
+    // `req.text()` сначала съедал весь поток, и только потом срабатывал
+    // `Buffer.byteLength`. Потолок обязан останавливать ЧТЕНИЕ, иначе одна
+    // нога считает память процесса, а не размер заявки.
+    const chunk = new Uint8Array(64 * 1024)
+    const limit = 6 * 1024 * 1024
+    let pulled = 0
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= limit) {
+          controller.close()
+          return
+        }
+        pulled += chunk.byteLength
+        controller.enqueue(chunk)
+      },
+    })
+    const res = await route.POST(
+      new Request("http://localhost/api/webhooks/verso", {
+        method: "POST",
+        // @ts-expect-error — `duplex` есть в типе undici, но не в lib DOM RequestInit.
+        duplex: "half",
+        body: stream,
+        headers: { "content-type": "application/json" },
+      }) as Request,
+    )
+    expect(res.status).toBe(413)
+    // Потолок + один шаг чтения: больше обработчик не тянет.
+    expect(pulled, `прочитано ${pulled} байт`).toBeLessThanOrEqual(WEBHOOK_MAX_BODY_BYTES + 64 * 1024)
+    expect(await prisma.lead.count()).toBe(0)
+  })
+
   it("глубоко вложенное поле → 400 вместо стека в БД", async () => {
     let deep: Record<string, unknown> = { end: 1 }
     for (let i = 0; i < 200; i++) deep = { nested: deep }
@@ -299,7 +334,13 @@ describe("данные пользователя остаются данными 
     expect(await prisma.lead.count({ where: { sourceEventId: "sub-sqli" } })).toBe(1)
     const lead = await prisma.lead.findFirstOrThrow({ where: { sourceEventId: "sub-sqli" } })
     expect(lead.name).toBe(evil.slice(0, 120))
-    expect(await prisma.$queryRaw`SELECT COUNT(*) AS c FROM "Lead"`).toBeDefined()
+    // Defined истинна всегда: $queryRaw возвращает массив. Проверяем то, ради
+    // чего кейс написан, — схему не тронуло, таблицы на месте.
+    const rows = (await prisma.$queryRaw`SELECT name FROM sqlite_master WHERE type='table'`) as unknown as Array<{ name: string }>
+    const present = rows.map((row) => row.name)
+    for (const needed of ["Lead", "Deal", "Invoice", "User", "Session", "PipelineStage"]) {
+      expect(present, `после инъекции пропала таблица ${needed}`).toContain(needed)
+    }
   })
 
   it("XSS-нагрузка хранится как есть: экранирование — задача рендера, не записи", async () => {
@@ -349,5 +390,25 @@ describe("лимит потока на приёме вебхуков (#186)", ()
     }
     expect((await route.POST(signedRequest(body, { sign: false, ip: "203.0.113.7" }))).status).toBe(429)
     expect((await route.POST(signedRequest(body, { sign: false, ip: "198.51.100.4" }))).status).toBe(401)
+  })
+
+  it("перебор адреса упирается в глобальный потолок", async () => {
+    // Замер production-сервера: 34 POST с фиксированным адресом → 4×429, те же
+    // 34 с новым `x-forwarded-for` в каждом → 0×429. Ключ по заголовку не может
+    // быть единственной границей, поэтому у роута второе окно — на всё
+    // приложение. Каждый адрес здесь уникален, то есть пер-айпишное окно вообще
+    // не заполняется: 429 возможны только из-за глобального потолка.
+    const body = JSON.stringify(payload({ submissionId: "sub-rotate" }))
+    const statuses: number[] = []
+    for (let i = 0; i < WEBHOOK_GLOBAL_WINDOW.limit + 5; i++) {
+      const res = await route.POST(signedRequest(body, { sign: false, ip: `10.0.${(i >> 8) & 255}.${i & 255}` }))
+      statuses.push(res.status)
+      if (res.status === 429) await res.text()
+    }
+    const allowed = statuses.filter((s) => s === 401).length
+    const blocked = statuses.filter((s) => s === 429).length
+    expect(allowed).toBe(WEBHOOK_GLOBAL_WINDOW.limit)
+    expect(blocked).toBe(5)
+    expect(await prisma.lead.count()).toBe(0)
   })
 })

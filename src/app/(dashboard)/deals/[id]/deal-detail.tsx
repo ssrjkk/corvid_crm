@@ -391,7 +391,7 @@ export default function DealDetail({ dealId }: { dealId: string }) {
                     </div>
                     <DialogFooter>
                       <Button type="submit" disabled={createTask.isPending}>
-                        {createTask.isPending ? "Создание..." : "Создать"}
+                        {createTask.isPending ? "Создание…" : "Создать"}
                       </Button>
                     </DialogFooter>
                   </form>
@@ -504,7 +504,7 @@ export default function DealDetail({ dealId }: { dealId: string }) {
                     <DialogFooter>
                       <Button type="submit" disabled={createNote.isPending}>
                         <Send className="mr-2 h-4 w-4" />
-                        {createNote.isPending ? "Отправка..." : "Добавить"}
+                        {createNote.isPending ? "Отправка…" : "Добавить"}
                       </Button>
                     </DialogFooter>
                   </form>
@@ -772,7 +772,7 @@ function DealEditForm({
       </div>
       <SheetFooter>
         <Button type="submit" disabled={update.isPending}>
-          {update.isPending ? "Сохранение..." : "Сохранить"}
+          {update.isPending ? "Сохранение…" : "Сохранить"}
         </Button>
       </SheetFooter>
     </form>

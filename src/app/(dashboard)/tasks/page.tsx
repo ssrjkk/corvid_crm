@@ -22,9 +22,18 @@ import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
 import { saveCsvText } from "@/lib/csv"
-import { priorityLabels, priorityToneClass, dateOnlyAnchor } from "@/lib/labels"
+import {
+  dateOnlyAnchor,
+  priorityLabels,
+  priorityToneClass,
+  statusFilterItems,
+  taskStatusLabels,
+} from "@/lib/labels"
 import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT } from "@/lib/list-limits"
 import { ListPagination } from "@/components/list-pagination"
+
+// Метки фильтра = метки бейджа = заголовки колонок доски (taskStatusLabels).
+const taskStatusOptions = statusFilterItems(taskStatusLabels)
 
 export default function TasksPage() {
   const { canWrite, canDelete } = usePermissions()
@@ -151,25 +160,17 @@ export default function TasksPage() {
                   setStatusFilter(next)
                   setSkip(0)
                 }}
-                items={{
-                  ALL: "Все статусы",
-                  TODO: "К выполнению",
-                  IN_PROGRESS: "В работе",
-                  REVIEW: "На проверке",
-                  DONE: "Выполнено",
-                  CANCELLED: "Отменено",
-                }}
+                items={taskStatusOptions}
               >
                 <SelectTrigger id="tasks-status-filter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ALL">Все статусы</SelectItem>
-                  <SelectItem value="TODO">К выполнению</SelectItem>
-                  <SelectItem value="IN_PROGRESS">В работе</SelectItem>
-                  <SelectItem value="REVIEW">На проверке</SelectItem>
-                  <SelectItem value="DONE">Выполнено</SelectItem>
-                  <SelectItem value="CANCELLED">Отменено</SelectItem>
+                  {Object.entries(taskStatusOptions).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -261,7 +262,7 @@ export default function TasksPage() {
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={createTask.isPending}>
-                  {createTask.isPending ? "Создание..." : "Создать"}
+                  {createTask.isPending ? "Создание…" : "Создать"}
                 </Button>
               </DialogFooter>
             </form>

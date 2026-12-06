@@ -25,10 +25,26 @@ export const priorityLabels: Record<string, string> = {
 export const projectStatusLabels: Record<string, string> = {
   PLANNING: "Планирование",
   IN_PROGRESS: "В работе",
-  REVIEW: "Проверка",
+  // «На проверке», а не «Проверка»: состояние, а не действие. Карточка проекта,
+  // фильтр списка и CSV-колонка обязаны называть один статус одними словами —
+  // раньше фильтр писал «На проверке», а бейдж той же строки «Проверка».
+  REVIEW: "На проверке",
   COMPLETED: "Завершён",
   ON_HOLD: "Приостановлен",
   CANCELLED: "Отменён",
+}
+
+/**
+ * Пункты фильтра статуса: пустой пункт + метки перечисления в порядке карты.
+ * Нужен, чтобы `items` селекта и его `<SelectItem>`-ы брались из одного
+ * объекта: страницы держали по две переписанные копии подписей, и «Отменено»
+ * уживалось с «Отменена» на одном экране.
+ */
+export function statusFilterItems(
+  labels: Record<string, string>,
+  allLabel = "Все статусы",
+): Record<string, string> {
+  return { ALL: allLabel, ...labels }
 }
 
 export const activityTypeLabels: Record<string, string> = {

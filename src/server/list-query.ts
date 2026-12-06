@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { buildCsv, type CsvCell } from "@/lib/csv"
-import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { clampSkip, EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { listPageSchema } from "./validation"
 import { CustomEntityType } from "@/generated/prisma/client"
 
@@ -14,7 +14,8 @@ export const DEFAULT_PAGE: ListInput = listPageSchema.parse({})
  * Ответ списка (W4). `total` — сколько строк подходит под фильтр ВСЕГО, а не
  * сколько приехало в этой странице: счётчик на экране обязан показывать его,
  * иначе «Всего 50» над списком из 10 000 сделок — ложь (долг PROMPT.md §3
- * «списки растут без предела»).
+ * «списки растут без предела»). `offset` — ОТКАКУЮ СТРОКУ ДЕЙСТВИТЕЛЬНО отдали:
+ * запрос за концом таблицы возвращает последнюю законную страницу.
  */
 export type ListResult<T> = {
   items: T[]
@@ -38,7 +39,13 @@ export async function listPage<T>(
   const page = input ?? DEFAULT_PAGE
   const take = Math.min(page.take, maxRows)
   const [items, total] = await Promise.all([fetch({ take, skip: page.skip }), count()])
-  return { items, total, limit: take, offset: page.skip }
+  // Просроченная страница: клиент помнит skip=250, а записей осталось 55 — он
+  // смотрит на «записей нет» вместо последней страницы. Возвращаем законную
+  // границу, но только когда страница действительно пуста: обычный листок
+  // списка платит одним запросом, как платил.
+  const offset = clampSkip(page.skip, take, total)
+  const settled = items.length === 0 && offset !== page.skip ? await fetch({ take, skip: offset }) : items
+  return { items: settled, total, limit: take, offset }
 }
 
 /**

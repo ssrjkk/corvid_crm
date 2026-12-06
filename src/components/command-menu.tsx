@@ -37,12 +37,12 @@ const quickLinks = [
 ]
 
 /**
- * Замер живой сборки (.evidence/corvid-ui/palette-167.json) показал четыре дефекта:
+ * Замер живой сборки 30.11.2026 (`e2e/palette.spec.ts`) показал четыре дефекта:
  * после Escape, клика по подложке и выбора пункта фокус падал в <body> (Tab снова
  * вёл на бренд «Corvid»); пустой результат не имел live-области и не объявлялся;
  * Ctrl+K на русской раскладке не работал (event.key = «л», а не «k»); у триггера не
  * было aria-haspopup/aria-expanded. Пятый — «Ничего не найдено» при отвалившихся
- * данных (palette-fail-probe.mjs), тот же класс лжи, что verso V12.
+ * данных (шаг с отвалившимся tRPC в `e2e/palette.spec.ts`), тот же класс лжи, что verso V12.
  *
  * Контракт фокуса после закрытия двухчастный (#167 + #171): Escape и подложка
  * возвращают фокус на открывший элемент, а ВЫБОР ПУНКТА — на заголовок новой
@@ -199,7 +199,7 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
         className="flex w-full items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 px-3 py-2 text-sm text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
       >
         <Search className="h-4 w-4" />
-        Поиск...
+        Поиск…
         <kbd className="ml-auto hidden rounded border border-sidebar-border bg-sidebar-accent/60 px-1.5 py-0.5 text-[10px] font-medium lg:inline-block">Ctrl K</kbd>
       </button>
 
@@ -240,7 +240,7 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
                 aria-describedby={liveId}
                 value={search}
                 onValueChange={setSearch}
-                placeholder="Сделки, контакты, компании..."
+                placeholder="Сделки, контакты, компании…"
                 className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               />
             </div>

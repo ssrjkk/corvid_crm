@@ -184,7 +184,7 @@ export default function PipelinePage() {
   }
 
   if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка воронки...</div>
+    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка воронки…</div>
   }
 
   if (isError) {

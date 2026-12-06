@@ -260,7 +260,7 @@ export function TaskEditor({ task }: { task: Task }) {
           </div>
           <DialogFooter>
             <Button type="submit" disabled={updateTask.isPending}>
-              {updateTask.isPending ? "Сохранение..." : "Сохранить"}
+              {updateTask.isPending ? "Сохранение…" : "Сохранить"}
             </Button>
           </DialogFooter>
         </form>

@@ -12,7 +12,7 @@ import { expect, type Locator, type Page } from "@playwright/test"
  * ВАЖНО про survivor: открытое модальное окно закрывает фон от дерева
  * доступности, поэтому survivor обязан быть DOM-локатором (getByText,
  * getByLabel, [data-slot=…]), но НЕ getByRole. Замер
- * ../.evidence/corvid-ui/aria-hidden-probe.json: при открытом диалоге
+ * на собранном дереве (правило 1 в `e2e/destructive-confirm.spec.ts`): при открытом диалоге
  * getByRole("link") даёт 0 совпадений (было 3), а тот же узел остаётся в DOM
  * (css-якоря: 3, getByText exact: 1, getByLabel: 1; aria-hidden="true" на
  * div.flex.min-h-dvh). После Escape role-ссылки снова 3 — скрытие временное и
@@ -36,7 +36,7 @@ export async function openConfirm(
 ) {
   await expect(trigger).toBeEnabled()
   // Класс ловушки: role-локатор фона под открытым диалогом не разрешится никогда
-  // (шапка файла + aria-hidden-probe.json). Падать должно здесь и с внятной
+  // (шапка файла). Падать должно здесь и с внятной
   // причиной, а не выглядеть как «запись исчезла от одного клика». toString, не
   // describe: в 1.65 describe(description) — сеттер, возвращающий Locator.
   const survivorDesc = survivor.toString()

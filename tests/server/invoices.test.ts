@@ -31,8 +31,11 @@ describe("invoices.create", () => {
       ],
     })
     expect(invoice.items).toHaveLength(2)
-    const total = invoice.items.reduce((sum, item) => sum + item.qty * item.price, 0)
-    expect(total).toBe(60000)
+    // Своя плавающая сумма внутри теста — ровно тот класс, который вынесен в
+    // @/lib/money: сверяем серверное поле и эталонную функцию, а не третью
+    // реализацию арифметики.
+    expect(invoiceTotal(invoice.items)).toBe(60000)
+    expect(invoice.total).toBe(60000)
     expect(invoice.note).toBe("Оплата в течение 5 дней")
     expect(invoice.status).toBe("DRAFT")
   })
@@ -183,5 +186,34 @@ describe("invoices.create: нумерация после удаления (V39)"
 
     const numbers = (await caller.invoices.getAll()).items.map((invoice) => invoice.number)
     expect(new Set(numbers).size).toBe(numbers.length)
+  })
+})
+
+describe("invoices.create: гонка за номер", () => {
+  it("восемь параллельных create дают восемь подряд идущих номеров", async () => {
+    // SKILL называл эту гонку невоспроизводимой. Она воспроизводится и в одном
+    // процессе: несколько create успевают прочитать один и тот же максимум до
+    // записи, проигравший упирается в P2002 и обязан ретраиться с пересчётом
+    // (createInvoiceWithNumber). Нетривиальность доказана мутацией attempts
+    // 3 -> 1: с одной попыткой тест краснеет на первом же конфликте.
+    // Свой чистый старт — как в кейсе V39 ниже: плотная серия обязательна,
+    // иначе тест зависел бы от номеров, которые раздал предыдущий describe.
+    await prisma.invoiceItem.deleteMany()
+    await prisma.invoice.deleteMany()
+    const caller = makeCaller("ADMIN")
+    const made = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        caller.invoices.create({ items: [{ name: "Гонка " + index, qty: 1, price: 100 }] })
+      )
+    )
+    const numbers = made.map((invoice) => invoice.number).sort()
+    expect(new Set(numbers).size, "дубли номеров: " + numbers.join(" ")).toBe(8)
+    expect(numbers).toEqual(
+      Array.from({ length: 8 }, (_, index) => `INV-${String(index + 1).padStart(4, "0")}`)
+    )
+    expect(await prisma.invoice.count()).toBe(8)
+    for (const invoice of made) {
+      expect(invoice.total).toBe(100)
+    }
   })
 })

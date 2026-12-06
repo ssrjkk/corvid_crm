@@ -19,3 +19,26 @@ export const PICKER_INPUT = { take: LIST_PAGE_MAX, skip: 0 } as const
  * был бы второй версией той же проблемы.
  */
 export const EXPORT_ROW_MAX = 2000
+
+/**
+ * Начало последней страницы, на которой ещё есть записи. `total=0` даёт ноль:
+ * у пустого списка нет второй страницы, и `skip=50` там — это не «пустая
+ * страница», а заблуждение клиента.
+ */
+export function lastPageSkip(take: number, total: number): number {
+  if (!(take > 0) || !(total > 0)) return 0
+  return Math.max(0, Math.ceil(total / take) - 1) * take
+}
+
+/**
+ * Законный `skip` для запроса и для подписи «Показаны …».
+ *
+ * Каждая страница списка хранит `skip` в стейте, а записи живут на сервере:
+ * удаление хвоста последней страницы оставляет клиента на несуществующей
+ * странице. Без зажима это «Счетов пока нет» при 48 счетах и пагинация
+ * «Показаны 51–0 из 50».
+ */
+export function clampSkip(skip: number, take: number, total: number): number {
+  const safe = Number.isFinite(skip) ? Math.trunc(skip) : 0
+  return Math.min(Math.max(0, safe), lastPageSkip(take, total))
+}

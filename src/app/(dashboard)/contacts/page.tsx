@@ -243,7 +243,7 @@ export default function ContactsPage() {
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={createContact.isPending}>
-                  {createContact.isPending ? "Создание..." : "Создать"}
+                  {createContact.isPending ? "Создание…" : "Создать"}
                 </Button>
               </DialogFooter>
             </form>

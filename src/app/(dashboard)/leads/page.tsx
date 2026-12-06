@@ -209,7 +209,7 @@ export default function LeadsPage() {
             </div>
             <DialogFooter>
               <Button type="submit" disabled={createLead.isPending}>
-                {createLead.isPending ? "Добавление..." : "Добавить"}
+                {createLead.isPending ? "Добавление…" : "Добавить"}
               </Button>
             </DialogFooter>
           </form>

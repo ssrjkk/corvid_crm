@@ -15,6 +15,7 @@ import {
   titleSchema,
   dateStringSchema,
 } from "@/server/validation"
+import { lineTotal } from "@/lib/money"
 
 /**
  * V31 «ВВОД»: переиспользуемые схемы валидации.
@@ -77,6 +78,21 @@ describe("validation: деньги", () => {
   it("NaN отклоняется (zod v4: NaN — не число)", () => {
     expect(moneySchema.safeParse(Number.NaN).success).toBe(false)
   })
+
+  it("гроши: 19.99 проходит, 19.999 и 1e-7 отклоняются", () => {
+    expect(moneySchema.safeParse(19.99).success).toBe(true)
+    expect(moneySchema.safeParse(0.1).success).toBe(true)
+    expect(moneySchema.safeParse(19.999).success).toBe(false)
+    expect(moneySchema.safeParse(1234.567).success).toBe(false)
+    // Строка «1e-7» не проходит и как формат, и как значение грубее копеек.
+    expect(moneySchema.safeParse(1e-7).success).toBe(false)
+  })
+
+  it("граница копеек не ломает целые и крупные суммы", () => {
+    expect(moneySchema.safeParse(1_000_000_000_000).success).toBe(true)
+    expect(moneySchema.safeParse(999_999_999_999.99).success).toBe(true)
+    expect(moneySchema.safeParse(1_000_000_000_000.01).success).toBe(false)
+  })
 })
 
 describe("validation: даты, email, контакты", () => {
@@ -111,6 +127,17 @@ describe("validation: даты, email, контакты", () => {
 })
 
 describe("validation: воронка и счета", () => {
+  it("позиция счёта: гроши в qty и цене отклоняются, ties считаются точно", () => {
+    expect(invoiceItemSchema.safeParse({ name: "Позиция", qty: 1.505 }).success).toBe(false)
+    expect(invoiceItemSchema.safeParse({ name: "Позиция", qty: 1.5 }).success).toBe(true)
+    expect(invoiceItemSchema.safeParse({ name: "Позиция", price: 10.005 }).success).toBe(false)
+    // 171.74 × 6374.75 = 1094799.565 точно: float-произведение даёт .56,
+    // целые копейки — .57. Схема обязана пустить оба множителя.
+    const item = invoiceItemSchema.safeParse({ name: "Позиция", qty: 171.74, price: 6374.75 })
+    expect(item.success).toBe(true)
+    if (item.success) expect(lineTotal(item.data)).toBe(1094799.57)
+  })
+
   it("цвет этапа: #RRGGBB ок, не-hex и 3-символьный отклоняются", () => {
     expect(hexColorSchema.parse("#7c5cff")).toBe("#7c5cff")
     expect(hexColorSchema.safeParse("#fff").success).toBe(false)

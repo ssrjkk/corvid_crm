@@ -14,8 +14,8 @@ import { Brand, BrandMark } from "@/components/layout/brand"
  */
 
 const stats = [
-  { value: "540", label: "тестов Vitest" },
-  { value: "78", label: "сценариев Playwright" },
+  { value: "625", label: "тестов Vitest" },
+  { value: "85", label: "сценариев Playwright" },
   { value: "0", label: "serious a11y-нарушений (axe-core)" },
   { value: "0", label: "high/critical по npm audit (и в prod)" },
 ] // Синхронизировать с README.ru.md и docs/index.html; цифры проверяет
@@ -119,9 +119,9 @@ export default function Home() {
             <div className="bg-card shadow-xs overflow-hidden rounded-xl border">
               <Image
                 src="/screenshots/pipeline.png"
-                alt="Скриншот воронки сделок Corvid: этапы Новая, Переговоры, Договор, Выиграна с карточками сделок и суммами"
+                alt="Скриншот воронки сделок Corvid: этапы Новая, Переговоры, Договор, Выиграна со сделкой демо-набора и её суммой"
                 width={2880}
-                height={1928}
+                height={1800}
                 priority
                 className="h-auto w-full"
               />
@@ -169,7 +169,7 @@ export default function Home() {
             <div className="bg-card shadow-xs overflow-hidden rounded-xl border">
               <Image
                 src="/screenshots/invoice.png"
-                alt="Скриншот счёта INV-0001 в Corvid: клиент ООО Аврора, позиция «Разработка CRM — этап 1», итого 45 000 ₽, статус Оплачен"
+                alt="Скриншот счёта INV-0001 в Corvid: клиент Кофейня «Ромашка», позиции «Дизайн главной страницы» и «Вёрстка и валидация», итого 60 000 ₽, статус Черновик"
                 width={2880}
                 height={1800}
                 className="h-auto w-full"
@@ -181,7 +181,7 @@ export default function Home() {
             <div className="bg-card shadow-xs overflow-hidden rounded-xl border lg:order-2">
               <Image
                 src="/screenshots/dashboard.png"
-                alt="Скриншот дашборда Corvid: сводка сделок и задач, воронка продаж и график выручки по месяцам"
+                alt="Скриншот дашборда Corvid: сводка сделок и задач, воронка продаж и блок выручки по месяцам"
                 width={2880}
                 height={1800}
                 className="h-auto w-full"

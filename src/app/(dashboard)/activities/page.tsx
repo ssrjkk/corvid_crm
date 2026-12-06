@@ -137,7 +137,7 @@ export default function ActivitiesPage() {
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={createActivity.isPending}>
-                  {createActivity.isPending ? "Создание..." : "Создать"}
+                  {createActivity.isPending ? "Создание…" : "Создать"}
                 </Button>
               </DialogFooter>
             </form>

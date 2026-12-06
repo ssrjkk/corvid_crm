@@ -298,8 +298,10 @@ describe("analytics.getSummary", () => {
   })
 
   it("пустая база даёт нули и 0 суммы", async () => {
-    // После resetDb в beforeAll других данных может не быть, но этот файл их
-    // насоздавал — проверяем форму значения, а не абсолютные нули.
+    // Тест назывался «пустая база», но пустой базы не делал: мусор,
+    // насозданный файлом, оставлял `rub >= 0` истинным на любой сумме, включая
+    // смешанную по валютам. Здесь база очищается по-настоящему.
+    await resetDb()
     const summary = await makeCaller("VIEWER").analytics.getSummary()
     expect(Object.keys(summary).sort()).toEqual([
       "activeProjects",
@@ -308,7 +310,12 @@ describe("analytics.getSummary", () => {
       "totalDeals",
       "valueByCurrency",
     ])
-    const rub = summary.valueByCurrency.find((v) => v.currency === "RUB")?.total ?? 0
-    expect(rub).toBeGreaterThanOrEqual(0)
+    expect(summary).toEqual({
+      totalDeals: 0,
+      totalContacts: 0,
+      openTasks: 0,
+      activeProjects: 0,
+      valueByCurrency: [],
+    })
   })
 })

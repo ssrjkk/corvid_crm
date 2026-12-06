@@ -545,7 +545,7 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Этапы воронки ({stagesFailed ? "—" : stages.length})</CardTitle>
+          <CardTitle>Этапы воронки ({stagesFailed || isLoading ? "—" : stages.length})</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {isLoading ? (
@@ -739,7 +739,7 @@ export default function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>
-            Поля ({customEntityTypeLabels[fieldEntityType]}): {fieldsFailed ? "—" : fields.length}
+            Поля ({customEntityTypeLabels[fieldEntityType]}): {fieldsFailed || fieldsLoading ? "—" : fields.length}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">

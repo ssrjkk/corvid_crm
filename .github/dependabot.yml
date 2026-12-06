@@ -10,8 +10,18 @@ updates:
     labels:
       - "dependencies"
     groups:
+      # @trpc/client, @trpc/server и @trpc/react-query требуют друг друга
+      # точными версиями (peer "@trpc/server": "11.32.2"), поэтому они обязаны
+      # двигаться одним шагом. Без отдельной группы npm-minor-patch поднял
+      # client до 11.32.2, а react-query — до 11.28.5, и установка упала с
+      # ERESOLVE (замер CI на PR #16).
       npm-minor-patch:
         update-types: ["minor", "patch"]
+        exclude:
+          - "@trpc/*"
+      trpc:
+        patterns:
+          - "@trpc/*"
     ignore:
       # eslint-config-next brings typescript-eslint, which still refuses TS 7
       # ("does not support TS 7.0", peer typescript >=4.8.4 <6.1.0), so the

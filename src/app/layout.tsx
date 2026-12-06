@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Unbounded, IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import "./globals.css";
@@ -73,6 +73,25 @@ export const metadata: Metadata = {
     description: "Сделки, проекты, задачи и клиенты — в одном месте.",
   },
   robots: { index: true, follow: true },
+};
+
+/**
+ * `theme-color`: адресная строка и статус-бар на мобильных красятся в фон
+ * темы, а не в системный белый — иначе тёмная тема даёт белую полосу над
+ * чёрным интерфейсом.
+ *
+ * Значения — hex-зеркала `--background` из `globals.css` (oklch в
+ * `<meta name="theme-color">` браузеры читают плохо). Синхронность с токеном
+ * гейтит `tests/unit/theme-color.test.ts`: он конвертирует oklch из
+ * `globals.css` и сравнивает с этими литерами, так что перекраска фона без
+ * правки здесь краснеет, а не остаётся незаметной до первого мобильника.
+ */
+export const viewport: Viewport = {
+  colorScheme: "light dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f9f7f3" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0d12" },
+  ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
