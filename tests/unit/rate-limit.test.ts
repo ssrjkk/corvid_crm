@@ -58,11 +58,19 @@ describe("фиксированное окно (#186)", () => {
     expect(trackedKeyCount()).toBeGreaterThan(0)
   })
 
-  it("ключ берётся из адреса, с фолбэками", () => {
+  it("ключ — последний доверенный прыжок, а не то, что написал клиент", () => {
     const h = (init: Record<string, string>) => ({ get: (n: string) => init[n.toLowerCase()] ?? null })
-    expect(clientKey(h({ "x-forwarded-for": "203.0.113.9, 10.0.0.1" }))).toBe("203.0.113.9")
+    // Живой замер (production-сервер, 34 POST на /api/webhooks/verso): при
+    // фиксированном адресе лимитер отдавал 4×429, при переборе
+    // `x-forwarded-for: 10.<i>.<i>.<i>` — ни одного. Причина: левый элемент
+    // XFF пишет сам клиент, наш прокси только дописывает справа. Правый элемент
+    // добавлен близким к нам прыжком, и перебрать его бесплатно нельзя.
+    expect(clientKey(h({ "x-forwarded-for": "198.51.100.7, 203.0.113.9, 10.0.0.1" }))).toBe("10.0.0.1")
     expect(clientKey(h({ "x-forwarded-for": " 203.0.113.10 " }))).toBe("203.0.113.10")
     expect(clientKey(h({ "x-forwarded-for": " , " }))).toBe("unknown")
+    // X-Real-IP — одиночное значение, которое nginx выставляет сам
+    // (`proxy_set_header X-Real-IP $remote_addr`), поэтому он точнее цепочки.
+    expect(clientKey(h({ "x-real-ip": "203.0.113.11", "x-forwarded-for": "198.51.100.7" }))).toBe("203.0.113.11")
     expect(clientKey(h({ "x-real-ip": "203.0.113.11" }))).toBe("203.0.113.11")
     expect(clientKey(h({}))).toBe("unknown")
   })
