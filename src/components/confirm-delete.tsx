@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button"
 
 /**
  * Единственная точка входа для удаления данных: без неё кнопка «Удалить»
- * срабатывает с одного клика (замер .evidence/corvid-ui/ui-probe3.json:
+ * срабатывает с одного клика (замер пробы deleteUI до правки:
  * dialogAppeared=false, stillThere=false).
  *
  * subject — падежная форма существительного для вопроса («сделку», «счёт»),

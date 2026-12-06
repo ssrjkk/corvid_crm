@@ -11,8 +11,8 @@ const isDev = process.env.NODE_ENV === "development";
 // Три копии одного контракта расходились молча, поэтому источник один.
 export const CSP_HEADER = [
   "default-src 'self'",
-  // Замер финального дерева (01.12.2026, `next start`, HTML в
-  // `.evidence/corvid-ui/178-dash_dashboard.html` и `178-body_.html`): inline-скриптов
+  // Замер финального дерева (01.12.2026, `next build` + `next start`, дамп HTML
+  // страниц /dashboard и /): inline-скриптов
   // 16 на /dashboard и 19 на /. Это гидрация Next — без nonce их разрешает только
   // 'unsafe-inline' (документированный fallback гайда для статических/PPR-приложений).
   // React экранирует вывод, `dangerouslySetInnerHTML` в src нет — inline-XSS

@@ -4,7 +4,7 @@
  * Поле намеренно принимает голое доменное имя: `websiteSchema`
  * (src/server/validation.ts:117) пишет ««grafit.studio» валиден» и не проверяет
  * схему. В исходном виде такая строка в <a href> — относительная ссылка, и
- * замер ../.evidence/corvid-ui/href-resolve-probe.json дал
+ * замер разрешения href живым браузером дал
  * «grafit.studio» → http://localhost:3000/grafit.studio: клик уводит не на сайт
  * клиента, а в несуществующий маршрут приложения.
  *
@@ -13,7 +13,7 @@
  *   «data:text/html,<script>…»       → остаётся в href как есть
  *   «javascript:alert(1)»            → вырезает сам React 19
  *     («javascript:throw new Error('React has blocked a javascript: URL as a
- *     security precaution.')», см. js-href-probe.json) — то есть XSS-вектора
+ *     security precaution.')», замер того же дерева) — то есть XSS-вектора
  *     здесь нет, но узел всё равно кликабелен и бросает ошибку во вкладке.
  *
  * Поэтому: http/https пропускаем, голому домену и //x дописываем https, остальное

@@ -70,7 +70,7 @@ npm run db:seed-demo # демо-аккаунты (test@corvid.dev / viewer@corvi
 `emailAndPassword.disableSignUp = true`, поэтому `POST /api/auth/sign-up/email`
 отвечает `400 EMAIL_PASSWORD_SIGN_UP_DISABLED` и сессию не создаёт. Пока в базе
 нет ни одного пользователя, `/sign-up` работает как мастер первого запуска:
-единственная анонимная операция `onboarding.createFirstAdmin` внутри транзакции
+анонимных tRPC-процедур две: `onboarding.status` (отдаёт `{ needsSetup }` — «база ещё пуста», ни одной записи наружу) и `onboarding.createFirstAdmin`, которая внутри транзакции
 проверяет, что пользователей ноль, и создаёт первого ADMIN. После этого мастер
 закрыт навсегда, а сотрудников создаёт ADMIN в «Настройках» с явной ролью
 (по умолчанию VIEWER). Причина: corvid однопользовательский по данным — ни одна
@@ -82,9 +82,9 @@ tRPC-процедура не фильтрует записи по автору, 
 без CI — ожидается уже запущенный `npm run start`. Демо-аккаунты: `npm run db:seed-demo`
 сеет ОБА аккаунта идемпотентно (админ test@corvid.dev и зритель viewer@corvid.dev) — оба `Test12345!`.
 
-## Качество: 587 vitest + 85 e2e, всё зелёное
+## Качество: 590 vitest + 85 e2e, всё зелёное
 
-- **Vitest:** 68 файлов / 587 тестов
+- **Vitest:** 69 файлов / 590 тестов
 - **tRPC:** 14 роутеров / 67 процедур
 - **Playwright:** 10 файлов (8 специй + 2 setup) / 85 тестов
 
@@ -168,7 +168,7 @@ Next.js 16 (App Router, Cache Components, Partial Prerender) · React 19 · Type
 
 ## Деплой
 
-Подходит для Vercel/собственного сервера. Для продакшена с доступом с нескольких устройств переведи БД на PostgreSQL (`prisma/schema.prisma` → `provider = "postgresql"`, миграции те же). Локальный SQLite удобен для личного использования на одном ПК.
+Подходит для Vercel/собственного сервера. Для продакшена с доступом с нескольких устройств переведи БД на PostgreSQL (`prisma/schema.prisma` → `provider = "postgresql"`), но историю миграций создай заново: `prisma/migrations/migration_lock.toml` закреплён за `provider = "sqlite"`, и три миграции (`20261105212703_add_user_role`, `20261202000000_invoice_total_and_list_indexes`, `20261203090000_stage_kind_user_role_default`) идут через `PRAGMA defer_foreign_keys` / `PRAGMA foreign_keys` — диалект SQLite, PostgreSQL их не принимает. Локальный SQLite удобен для личного использования на одном ПК.
 
 Обязательные переменные окружения: `DATABASE_URL`, `BETTER_AUTH_SECRET` (≥32 символов, `npx auth secret`), `BETTER_AUTH_URL` — точный адрес, по которому открывается приложение: better-auth отбивает запросы с чужим `Origin` (403 INVALID_ORIGIN).
 
