@@ -2,6 +2,7 @@ import { initTRPC, TRPCError } from "@trpc/server"
 import superjson from "superjson"
 import type { UserRole } from "@/generated/prisma/client"
 import { trpcToastMessage } from "./error-format"
+import { prismaErrorToTRPC } from "./prisma-error"
 import type { Context } from "./context"
 // Русская локаль zod — включить ДО создания схем роутеров (см. zod-ru.ts).
 import "./zod-ru"
@@ -27,6 +28,27 @@ const t = initTRPC.context<Context>().create({
 })
 
 type SessionUser = NonNullable<Context["user"]> & { role?: UserRole }
+
+/**
+ * Ошибки Prisma получают контракт tRPC до формата ответа: отсутствующая запись
+ * и внешний ключ — ожидаемые исходы, а не сбой сервера (src/server/prisma-error.ts).
+ * Стоит первым на всех билдерах, поэтому чинит разом всю матрицу процедур.
+ *
+ * `next()` в tRPC v11 не бросает: резолверный провал приходит как
+ * `{ ok: false, error }` (проверено прогоном — try/catch вокруг `next()` не
+ * срабатывал ни разу). Бросаем отсюда сами: tRPC пропускает TRPCError через
+ * `getTRPCErrorFromUnknown` без изменений.
+ */
+const mapPrismaErrors = t.middleware(async ({ next }) => {
+  const result = await next()
+  if (!result.ok) {
+    const mapped = prismaErrorToTRPC(result.error)
+    if (mapped) throw mapped
+  }
+  return result
+})
+
+const base = t.procedure.use(mapPrismaErrors)
 
 const requireUser = t.middleware(({ ctx, next }) => {
   if (!ctx.user) {
@@ -58,7 +80,7 @@ const enforceWriteAccess = t.middleware(({ ctx, type, next }) => {
 })
 
 // Every read requires a session; mutations additionally require MANAGER or ADMIN.
-export const protectedProcedure = t.procedure.use(requireUser).use(enforceWriteAccess)
+export const protectedProcedure = base.use(requireUser).use(enforceWriteAccess)
 
 // Имя publicProcedure удалено намеренно: оно звучало как "без авторизации",
 // хотя всегда требовало сессию. Читать/писать могут только залогиненные;
@@ -66,7 +88,7 @@ export const protectedProcedure = t.procedure.use(requireUser).use(enforceWriteA
 export const authedProcedure = protectedProcedure
 
 // Destructive operations are reserved for administrators.
-export const adminProcedure = t.procedure.use(requireUser).use(({ ctx, next }) => {
+export const adminProcedure = base.use(requireUser).use(({ ctx, next }) => {
   const role = (ctx.user as SessionUser).role ?? "VIEWER"
 
   if (role !== "ADMIN") {
@@ -85,11 +107,11 @@ export const adminProcedure = t.procedure.use(requireUser).use(({ ctx, next }) =
  * сама проверять, что пользователей нет; для обычных чтений/мутаций есть
  * authedProcedure и adminProcedure.
  */
-export const anonymousProcedure = t.procedure
+export const anonymousProcedure = base
 
 export const router = t.router
 export const createCallerFactory = t.createCallerFactory
 export const createTRPCRouter = t.router
 export const mergeRouters = t.mergeRouters
 export const middleware = t.middleware
-export const procedure = t.procedure
+export const procedure = base
