@@ -14,10 +14,10 @@ import { Brand, BrandMark } from "@/components/layout/brand"
  */
 
 const stats = [
-  { value: "524", label: "тестов Vitest" },
+  { value: "540", label: "тестов Vitest" },
   { value: "78", label: "сценариев Playwright" },
   { value: "0", label: "serious a11y-нарушений (axe-core)" },
-  { value: "0", label: "уязвимостей (npm audit, и prod)" },
+  { value: "0", label: "high/critical по npm audit (и в prod)" },
 ] // Синхронизировать с README.ru.md и docs/index.html; цифры проверяет
 // tests/unit/docs-counters.test.ts — расхождение красит npm test.
 

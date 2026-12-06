@@ -20,7 +20,7 @@ import { ru } from "date-fns/locale"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
 import { saveCsvText } from "@/lib/csv"
-import { projectStatusLabels, dateOnlyAnchor, isoDateOnly } from "@/lib/labels"
+import { dateOnlyAnchor } from "@/lib/labels"
 import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT, PICKER_INPUT } from "@/lib/list-limits"
 import { ListPagination } from "@/components/list-pagination"
 

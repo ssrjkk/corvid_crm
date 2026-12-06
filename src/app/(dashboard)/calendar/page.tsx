@@ -41,8 +41,8 @@ export default function CalendarPage() {
   const [currentMonth, setCurrentMonth] = useState<Date | null>(null)
   const { data: taskPage, isLoading: tasksLoading, isError: tasksFailed, refetch: refetchTasks } = trpc.tasks.getAll.useQuery(PICKER_INPUT)
   const { data: projectPage, isLoading: projectsLoading, isError: projectsFailed, refetch: refetchProjects } = trpc.projects.getAll.useQuery(PICKER_INPUT)
-  const tasks = taskPage?.items ?? []
-  const projects = projectPage?.items ?? []
+  const tasks = useMemo(() => taskPage?.items ?? [], [taskPage])
+  const projects = useMemo(() => projectPage?.items ?? [], [projectPage])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the calendar can only know "today" on the client; this keeps the page prerenderable

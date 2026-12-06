@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Command } from "cmdk"
 import {
@@ -69,10 +69,10 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
   const { data: contactPage, isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery(PICKER_INPUT, { enabled: open })
   const { data: companyPage, isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery(PICKER_INPUT, { enabled: open })
   const { data: invoicePage, isError: invoicesFailed, refetch: refetchInvoices } = trpc.invoices.getAll.useQuery(PICKER_INPUT, { enabled: open })
-  const deals = dealPage?.items ?? []
-  const contacts = contactPage?.items ?? []
-  const companies = companyPage?.items ?? []
-  const invoices = invoicePage?.items ?? []
+  const deals = useMemo(() => dealPage?.items ?? [], [dealPage])
+  const contacts = useMemo(() => contactPage?.items ?? [], [contactPage])
+  const companies = useMemo(() => companyPage?.items ?? [], [companyPage])
+  const invoices = useMemo(() => invoicePage?.items ?? [], [invoicePage])
   const searchFailed = dealsFailed || contactsFailed || companiesFailed || invoicesFailed
 
   const openPalette = useCallback(() => {

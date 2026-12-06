@@ -17,7 +17,6 @@ const RU_BY_CODE: Record<string, string> = {
   USER_NOT_FOUND: "Пользователь с такой почтой не найден",
   USER_ALREADY_EXISTS: "Пользователь с такой почтой уже зарегистрирован",
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "Пользователь с такой почтой уже зарегистрирован",
-  SIGN_UP_CLOSED: "Регистрация закрыта: владелец в системе уже есть",
   CREDENTIAL_ACCOUNT_NOT_FOUND: "Неверная почта или пароль",
   PASSWORD_TOO_SHORT: "Слишком короткий пароль",
   PASSWORD_TOO_LONG: "Слишком длинный пароль",

@@ -170,8 +170,9 @@ test.describe("Публичные страницы и гость", () => {
     expect(robotsText).not.toContain("Disallow: /$")
   })
 
-  // #177: до правки этот POST создавал второго ADMIN на живой базе.
-  test("регистрация закрыта, пока в системе есть владелец", async ({ request }) => {
+  // V39: публичный sign-up выключен в better-auth навсегда — аккаунты
+  // создаёт мастер первого запуска или ADMIN в Настройках.
+  test("публичная регистрация закрыта и не создаёт сессию", async ({ request }) => {
     const res = await request.post("/api/auth/sign-up/email", {
       data: {
         name: "Атакующий",
@@ -179,20 +180,20 @@ test.describe("Публичные страницы и гость", () => {
         password: "Attack12345!",
       },
     })
-    expect(res.status(), `ответ не 403: ${await res.text()}`).toBe(403)
-    expect((await res.json()).code).toBe("SIGN_UP_CLOSED")
+    expect(res.status(), `ответ не 400: ${await res.text()}`).toBe(400)
+    expect((await res.json()).code).toBe("EMAIL_PASSWORD_SIGN_UP_DISABLED")
     // Отказ не должен никого логинить.
     expect(res.headers()["set-cookie"] ?? "").not.toContain("better-auth.session_token")
   })
 
-  test("форма регистрации объясняет отказ по-русски и остаётся на странице", async ({ page }) => {
+  test("/sign-up после настройки объясняет, что регистрация закрыта", async ({ page }) => {
     await page.goto("/sign-up")
-    await page.getByPlaceholder("Имя").fill("Гость")
-    await page.getByPlaceholder("Email").fill("guest-177@example.test")
-    await page.getByPlaceholder("Пароль").fill("Guest12345!")
-    await page.getByRole("button", { name: "Зарегистрироваться" }).click()
-    await expect(page.getByText("Регистрация закрыта: владелец в системе уже есть")).toBeVisible()
-    await expect(page).toHaveURL(/\/sign-up/)
+    await expect(page.getByRole("heading", { name: "Регистрация закрыта" })).toBeVisible()
+    await expect(page.getByPlaceholder("Имя")).toHaveCount(0)
+    const signIn = page.getByRole("link", { name: "Войти" })
+    await expect(signIn).toBeVisible()
+    await signIn.click()
+    await expect(page).toHaveURL(/\/sign-in$/)
   })
 })
 

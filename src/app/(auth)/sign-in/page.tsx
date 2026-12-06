@@ -17,7 +17,10 @@ export default function SignInPage() {
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
   // Публичной регистрации нет; ссылка нужна только на самом первом запуске.
-  const { data: onboarding } = trpc.onboarding.status.useQuery()
+  // Ошибка проверки не должна выглядеть как «регистрация закрыта»: это разные
+  // состояния, и второе врёт о причине.
+  const { data: onboarding, isError: onboardingFailed, refetch: retryOnboarding } =
+    trpc.onboarding.status.useQuery()
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -64,7 +67,14 @@ export default function SignInPage() {
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? "Вход..." : "Войти"}
         </Button>
-        {onboarding?.needsSetup ? (
+        {onboardingFailed ? (
+          <p className="text-center text-sm text-destructive">
+            Не удалось проверить состояние установки.{" "}
+            <button type="button" className="underline" onClick={() => retryOnboarding()}>
+              Повторить
+            </button>
+          </p>
+        ) : onboarding?.needsSetup ? (
           <p className="text-center text-sm text-muted-foreground">
             Первый запуск?{" "}
             <Link href="/sign-up" className="underline">

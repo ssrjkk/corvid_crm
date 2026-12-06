@@ -67,7 +67,9 @@ beforeAll(() => {
     env: { ...process.env, DATABASE_URL: DB_URL },
   })
   db = new Database(DB_PATH)
-})
+  // migrate deploy на холодном кеше Prisma — не 10 секунд: под параллельной
+  // нагрузкой vitest стандартный hookTimeout срабатывал ложно.
+}, 120_000)
 
 afterAll(() => {
   db?.close()

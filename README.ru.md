@@ -66,24 +66,26 @@ npm run dev          # → http://localhost:3000 (в другом термина
 npm run db:seed-demo # демо-аккаунты (test@corvid.dev / viewer@corvid.dev, оба Test12345!) + демо-данные: этапы воронки, сделка, счёт INV-0001, две заявки для /leads — демо и a11y-анкер (идемпотентно: блоки в пустые таблицы, анкер сверяется по имени)
 ```
 
-Регистрация — это бутстрап установки, а не постоянная дверь: пока в базе нет ни
-одного пользователя, `/sign-up` открыт и первый аккаунт получает роль ADMIN
-(default `role` в `prisma/schema.prisma`). С появлением первого пользователя
-регистрация закрывается: API отвечает `403` с кодом `SIGN_UP_CLOSED`, а форма
-показывает русский тост «Регистрация закрыта: владелец в системе уже есть».
-Причина: corvid однопользовательский — ни одна tRPC-процедура не фильтрует
-данные по автору, поэтому второй аккаунт видел бы все сделки, счета и контакты
-первого. Дальнейшие аккаунты заводятся только на стороне базы
-(`npm run db:seed-demo` пишет строки напрямую через Prisma).
+Публичной регистрации нет вовсе: в `src/lib/auth.ts` стоит
+`emailAndPassword.disableSignUp = true`, поэтому `POST /api/auth/sign-up/email`
+отвечает `400 EMAIL_PASSWORD_SIGN_UP_DISABLED` и сессию не создаёт. Пока в базе
+нет ни одного пользователя, `/sign-up` работает как мастер первого запуска:
+единственная анонимная операция `onboarding.createFirstAdmin` внутри транзакции
+проверяет, что пользователей ноль, и создаёт первого ADMIN. После этого мастер
+закрыт навсегда, а сотрудников создаёт ADMIN в «Настройках» с явной ролью
+(по умолчанию VIEWER). Причина: corvid однопользовательский по данным — ни одна
+tRPC-процедура не фильтрует записи по автору, поэтому аккаунт, созданный кем
+угодно с улицы, видел бы все сделки, счета и контакты. Демо-аккаунты
+`npm run db:seed-demo` пишут строки напрямую через Prisma и идемпотентны.
 Для e2e нужен собранный `.next`: под `CI=true` Playwright сам поднимает прод-сервер
 (`npm run start -- -p $E2E_PORT`, `reuseExistingServer: false` в `playwright.config.ts`),
 без CI — ожидается уже запущенный `npm run start`. Демо-аккаунты: `npm run db:seed-demo`
 сеет ОБА аккаунта идемпотентно (админ test@corvid.dev и зритель viewer@corvid.dev) — оба `Test12345!`.
 
-## Качество: 524 vitest + 78 e2e, всё зелёное
+## Качество: 540 vitest + 78 e2e, всё зелёное
 
-- **Vitest:** 61 файл / 524 теста
-- **tRPC:** 13 роутеров / 62 процедур
+- **Vitest:** 60 файлов / 540 тестов
+- **tRPC:** 14 роутеров / 67 процедур
 - **Playwright:** 10 файлов (8 специй + 2 setup) / 78 тестов
 
 Строки выше — под гейтом `tests/unit/docs-counters.test.ts` (он же сверяет
@@ -108,7 +110,7 @@ npm run db:seed-demo # демо-аккаунты (test@corvid.dev / viewer@corvi
 циклами) и сверяется со строкой итога свежего прогона.
 
 ```bash
-npm test        # Vitest: вся чистая логика + все 13 tRPC-роутеров на изолированной test.db, матрица ролей и матрица прав на всех процедурах appRouter, русские тосты, money-арифметика, гонка номеров счетов, сводка дашборда, ротация бэкапов, мультивалютные сводки, схемы ввода (V31), кастомные поля сделок (V32) и компаний/контактов (V33: общий resolver, FK-каскад, полная замена), шаблоны бизнеса (V36: роли, идемпотентность, порядок, ноль фейковых сущностей), приём заявок из verso (подпись, replay/будущий ts, чужой секрет, тело больше 256 KiB (тест шлёт 1 МБ), глубокий JSON, ×10 дублей и гонка, SQL-инъекция, XSS как данные, исходник без HTML-sink), роутер заявок leads.getAll/setStatus/create/convert (чтение со связями, ручная заявка, конвертация в контакт и сделку одной транзакцией, дубль e-mail и повторный клик → CONFLICT, FORBIDDEN для VIEWER), подписи полей и имена icon-only кнопок по всем .tsx)
+npm test        # Vitest: вся чистая логика + все 14 tRPC-роутеров на изолированной test.db, матрица ролей и матрица прав на всех процедурах appRouter, русские тосты, money-арифметика, гонка номеров счетов, сводка дашборда, ротация бэкапов, мультивалютные сводки, схемы ввода (V31), кастомные поля сделок (V32) и компаний/контактов (V33: общий resolver, FK-каскад, полная замена), шаблоны бизнеса (V36: роли, идемпотентность, порядок, ноль фейковых сущностей), приём заявок из verso (подпись, replay/будущий ts, чужой секрет, тело больше 256 KiB (тест шлёт 1 МБ), глубокий JSON, ×10 дублей и гонка, SQL-инъекция, XSS как данные, исходник без HTML-sink), роутер заявок leads.getAll/setStatus/create/convert (чтение со связями, ручная заявка, конвертация в контакт и сделку одной транзакцией, дубль e-mail и повторный клик → CONFLICT, FORBIDDEN для VIEWER), подписи полей и имена icon-only кнопок по всем .tsx)
 npm run lint    # ESLint: 0 ошибок, 0 варнингов
 npx tsc --noEmit # TypeScript: 0 ошибок
 npm audit       # 0 high/critical (этот же гейт стоит в CI)
@@ -122,9 +124,9 @@ npx playwright test --project=a11y  # те же 15 a11y-тестов + 1 setup-�
 - CSV-инъекции нейтрализуются (`'`-префикс, CWE-1236), импорт ограничен 5 МБ.
 - Без `BETTER_AUTH_SECRET` сборка падает при старте в любой среде (fail-closed), а не раздаёт forgeable-сессии: дефолтного секрета в `src/lib/auth.ts` нет (#186).
 - Удаление любых сущностей — только ADMIN: `tests/server/procedure-matrix.test.ts` обходит
-  все 62 процедур живого `appRouter._def` и требует `FORBIDDEN` для MANAGER на каждой
+  все 67 процедур живого `appRouter._def` и требует `FORBIDDEN` для MANAGER на каждой
   из 9 delete-процедур (`activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete`
-  + `pipeline.deleteStage`) и на всём 17-процедурном админ-контуре; `tests/server/access.test.ts`
+  + `pipeline.deleteStage`) и на всём 19-процедурном админ-контуре; `tests/server/access.test.ts`
   держит то же на уровне поведения (создание/редактирование доступны MANAGER).
   Security-заголовки (X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) проверяются e2e-тестом.
 
@@ -156,12 +158,12 @@ Next.js 16 (App Router, Cache Components, Partial Prerender) · React 19 · Type
 
 ## Безопасность
 
-- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`). Граница снимается с живого `appRouter._def`: `tests/server/procedure-matrix.test.ts` перебирает все 62 процедур и требует `UNAUTHORIZED` без сессии, `FORBIDDEN` для VIEWER на каждой мутации и `FORBIDDEN` для MANAGER на всех 17 админ-процедурах (9 delete-процедур — `activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete` + `pipeline.deleteStage`, плюс `customFields.create/update/reorder`, `pipeline.createStage/updateStage/reorderStages/initDefault`, `presets.applyPreset`); список зафиксирован поимённо, поэтому понижение процедуры в правах ломает тест. Под ролью VIEWER то же проверено e2e.
-- **Заголовки** (e2e сверяет живой `Content-Security-Policy` с строкой `CSP_HEADER` из `next.config` равенством, а не подстрокой): `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests`. `'unsafe-inline'` в `script-src` — сознательный fallback, а не забывчивость: nonce-режим требует динамического рендера всех страниц и несовместим с Cache Components/PPR (проект статический + partial prerender), а inline-скрипты гидрации в HTML есть — замер 02.12.2026: 16 на `/dashboard` и 19 на `/`, и оба числа под той же e2e-проверкой сборки; `unsafe-eval` в production-заголовке нет, это отдельная проверка теста. Experimental `sri` ставит `integrity=sha256` не на все чанки: измерено 6 из 22 тега `<script src>` на `/dashboard` и 6 из 15 на `/`, у таблиц стилей — 0 из 1; эти же пары чисел e2e сверяет с живым замером этой же сборки — сдвинулась сборка, красным станет тест, а не документация; все чанки приходят с того же origin, который уже разрешён `script-src 'self'`, поэтому SRI здесь — усиление цепочки поставки, а не граница выполнения. Равно проверяются `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation выключены).
+- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`). Граница снимается с живого `appRouter._def`: `tests/server/procedure-matrix.test.ts` перебирает все 67 процедур и требует `UNAUTHORIZED` без сессии, `FORBIDDEN` для VIEWER на каждой мутации и `FORBIDDEN` для MANAGER на всех 19 админ-процедурах (9 delete-процедур — `activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete` + `pipeline.deleteStage`, плюс `customFields.create/update/reorder`, `pipeline.createStage/updateStage/reorderStages/initDefault`, `presets.applyPreset`, `users.create/setRole`); список зафиксирован поимённо, поэтому понижение процедуры в правах ломает тест. Под ролью VIEWER то же проверено e2e.
+- **Заголовки** (e2e сверяет живой `Content-Security-Policy` с строкой `CSP_HEADER` из `next.config` равенством, а не подстрокой): `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'`. `'unsafe-inline'` в `script-src` — сознательный fallback, а не забывчивость: nonce-режим требует динамического рендера всех страниц и несовместим с Cache Components/PPR (проект статический + partial prerender), а inline-скрипты гидрации в HTML есть — замер 02.12.2026: 16 на `/dashboard` и 19 на `/`, и оба числа под той же e2e-проверкой сборки; `unsafe-eval` в production-заголовке нет, это отдельная проверка теста. Experimental `sri` ставит `integrity=sha256` не на все чанки: измерено 6 из 22 тега `<script src>` на `/dashboard` и 6 из 15 на `/`, у таблиц стилей — 0 из 1; эти же пары чисел e2e сверяет с живым замером этой же сборки — сдвинулась сборка, красным станет тест, а не документация; все чанки приходят с того же origin, который уже разрешён `script-src 'self'`, поэтому SRI здесь — усиление цепочки поставки, а не граница выполнения. Равно проверяются `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation выключены).
 - **Секрет**: без `BETTER_AUTH_SECRET` процесс падает при старте в любой среде (fail-closed), а не только в production: дефолтного значения в коде нет, поэтому сборка, чьи куки подписаны строкой из репозитория, больше не поднимается молча. Поддельные сессии невозможны.
 - **CSV**: инъекции формул (`= + - @ Tab CR`, CWE-1236) нейтрализуются префиксом `'`; импорт ограничен 5 МБ.
 - **Русский интерфейс ошибок**: локаль zod (русская), читаемое сообщение вместо JSON от tRPC, маппинг кодов better-auth — сырые английские тексты до пользователя не доходят (проверено e2e).
-- **Аудит зависимостей**: 0 уязвимостей — и `npm audit`, и `npm audit --omit=dev` (проверено 01.12.2026 — оба по 0). Прежний high по picomatch (CVE-2026-112366) оказался ложным: 18.11.2026 совет отозван как «not a security issue», алерт снят реестром без изменения зависимостей. Откат vitest через `npm audit fix --force` не нужен и запрещён.
+- **Аудит зависимостей**: `high/critical = 0` в обоих срезах — `npm audit --audit-level=high` и `--omit=dev` (проверено 06.12.2026). В dev-графе остаётся 1 low — minimatch в цепочке ESLint (GHSA-3924-r96c-gp9w), prod-срез чист; CI валит только high/critical. Прежний high по picomatch (CVE-2026-112366) оказался ложным: 18.11.2026 совет отозван как «not a security issue», алерт снят реестром без изменения зависимостей. Откат vitest через `npm audit fix --force` не нужен и запрещён.
 - **Поток запросов** ограничен фиксированными окнами на руках в обработчике, без новой зависимости: 30/мин на адрес для `/api/webhooks/verso` и 1200/мин для `/api/trpc/*`. Число для tRPC взято из замера, а не из головы: полный авторизованный обход 13 разделов даёт 14 HTTP-запросов, в них 35 вызовов процедур, за 14,1 с, то есть ~60 запросов/мин при листании без пауз (`.evidence/corvid-w5/measure-trpc.json`) — на раздел приходится 1–2 запроса, потому что batch-линк собирает процедуры в один URL. 1200/мин — двадцаткратный запас поверх самого жадного человеческого темпа, поэтому окно отсекает поток, а не работу. Ключ — адрес из `x-forwarded-for`, который пишет сам клиент: это потолок на источник, а не аутентификация.
 
 ## Деплой

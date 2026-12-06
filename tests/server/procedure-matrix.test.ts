@@ -15,6 +15,16 @@ const all = Object.entries(procs).map(([path, def]) => ({
 const mutations = all.filter((p) => p.type === "mutation").map((p) => p.path)
 const queries = all.filter((p) => p.type === "query").map((p) => p.path)
 
+/**
+ * V39: мастер первого запуска — осознанное исключение из матрицы ролей.
+ * `status` обязан отвечать анониму (иначе страница /sign-up не узнает, пуста ли
+ * база), `createFirstAdmin` защищён не ролью, а количеством пользователей
+ * внутри транзакции. Остальные процедуры — только с сессией.
+ */
+const ANON_PUBLIC = new Set(["onboarding.status", "onboarding.createFirstAdmin"])
+/** Список сотрудников содержит email и роли — это ADMIN-данные, не «чтение». */
+const VIEWER_ADMIN_ONLY_QUERIES = new Set(["users.list"])
+
 function resolve(caller: unknown, path: string) {
   return path.split(".").reduce<unknown>(
     (acc, seg) => (acc as Record<string, unknown>)?.[seg],
@@ -68,22 +78,33 @@ describe("Матрица прав на всех процедурах appRouter",
     expect(all.filter((p) => p.type === "subscription").map((p) => p.path)).toEqual([])
   })
 
-  it("без сессии не проходит ни одна процедура — ни чтение, ни запись", async () => {
-    const check = await forbiddenRoles("ANON")(all.map((p) => p.path))
+  it("без сессии не проходит ни одна процедура, кроме мастера первого запуска", async () => {
+    const check = await forbiddenRoles("ANON")(
+      all.map((p) => p.path).filter((path) => !ANON_PUBLIC.has(path)),
+    )
     expect(check.leaked, `открыты без сессии: ${check.leaked.join(", ")}`).toEqual([])
     expect(check.wrongCode, `отклонены не UNAUTHORIZED: ${JSON.stringify(check.wrongCode)}`).toEqual({})
+    // Мастер действительно читает состояние без сессии — исключение не мёртвое.
+    expect(await callAs("ANON", "onboarding.status")).toEqual({ ok: true })
   })
 
-  it("VIEWER отклоняется на каждой мутации, но читает всё", async () => {
-    const check = await forbiddenRoles("VIEWER")(mutations)
+  it("VIEWER отклоняется на каждой мутации, но читает всё, кроме списка сотрудников", async () => {
+    const roleMutations = mutations.filter((p) => p !== "onboarding.createFirstAdmin")
+    const check = await forbiddenRoles("VIEWER")(roleMutations)
     expect(check.leaked, `VIEWER смог записать: ${check.leaked.join(", ")}`).toEqual([])
     expect(check.wrongCode, `VIEWER отклонён не FORBIDDEN: ${JSON.stringify(check.wrongCode)}`).toEqual({})
     for (const path of queries) {
+      if (VIEWER_ADMIN_ONLY_QUERIES.has(path)) continue
       const res = await callAs("VIEWER", path)
       if (!res.ok && res.code === "FORBIDDEN") {
         throw new Error(`VIEWER не может читать ${path}: ${res.message}`)
       }
     }
+    // Единственное ADMIN-чтение закрыто поимённо, а не «забыли проверить».
+    expect(await callAs("VIEWER", "users.list")).toMatchObject({
+      ok: false,
+      code: "FORBIDDEN",
+    })
   })
 
   it("удаление сущности закрыто и для MANAGER на всех роутерах", async () => {
@@ -154,6 +175,8 @@ describe("Матрица прав на всех процедурах appRouter",
         "presets.applyPreset",
         "projects.delete",
         "tasks.delete",
+        "users.create",
+        "users.setRole",
       ].sort(),
       "список админ-процедур изменился — правь README и SKILL вместе с тестом",
     )

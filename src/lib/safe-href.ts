@@ -2,7 +2,7 @@
  * href для адреса сайта, введённого пользователем (компания, контакт).
  *
  * Поле намеренно принимает голое доменное имя: `websiteSchema`
- * (src/server/validation.ts:101) пишет ««grafit.studio» валиден» и не проверяет
+ * (src/server/validation.ts:117) пишет ««grafit.studio» валиден» и не проверяет
  * схему. В исходном виде такая строка в <a href> — относительная ссылка, и
  * замер ../.evidence/corvid-ui/href-resolve-probe.json дал
  * «grafit.studio» → http://localhost:3000/grafit.studio: клик уводит не на сайт

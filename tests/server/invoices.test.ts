@@ -181,7 +181,7 @@ describe("invoices.create: нумерация после удаления (V39)"
     const next = await make()
     expect(next.number).toBe("INV-0004")
 
-    const numbers = (await caller.invoices.getAll()).map((invoice) => invoice.number)
+    const numbers = (await caller.invoices.getAll()).items.map((invoice) => invoice.number)
     expect(new Set(numbers).size).toBe(numbers.length)
   })
 })

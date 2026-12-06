@@ -44,11 +44,15 @@ npm run db:seed-demo
 ```
 
 Set `DATABASE_URL`, `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` in `.env`.
-Registration is bootstrap-only: while the database has no users `/sign-up` is open and the first
-account becomes ADMIN (the schema default). Once an owner exists `/sign-up` answers
-`403 SIGN_UP_CLOSED` and the form shows the reason as a toast — Corvid is single-tenant, rows are
-not filtered by owner, so a second self-registered account would read the first one's deals,
-invoices and contacts. Add further accounts through the database or `npm run db:seed-demo`.
+Public sign-up is disabled in `src/lib/auth.ts` (`emailAndPassword.disableSignUp = true`):
+`POST /api/auth/sign-up/email` answers `400 EMAIL_PASSWORD_SIGN_UP_DISABLED` and creates
+no session. While the database has no users, `/sign-up` is the first-run wizard: the only
+anonymous procedure, `onboarding.createFirstAdmin`, checks that the user count is zero and
+creates the first ADMIN inside one transaction. After that the wizard is closed for good;
+ADMIN creates employees in Settings with an explicit role (VIEWER by default). Corvid is
+single-tenant by data — rows are not filtered by owner — so an account opened by any visitor
+would read every deal, invoice and contact. Demo accounts are seeded straight through Prisma
+by `npm run db:seed-demo` (idempotent).
 Demo credentials are documented in the Russian README; change them before any shared deployment.
 
 ## Checks
@@ -93,7 +97,7 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
   substring. The policy is `default-src 'self'; script-src 'self' 'unsafe-inline';
   style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self';
   connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self';
-  form-action 'self'; upgrade-insecure-requests'. `script-src 'self' 'unsafe-inline'` is a
+  form-action 'self'`. `script-src 'self' 'unsafe-inline'` is a
   deliberate fallback, not an oversight: a nonce-based policy needs dynamic rendering of
   every route, which is incompatible with Cache Components/PPR (the build is static), and
   Next.js hydration emits inline scripts — measured 2026-12-02: 16 on `/dashboard`, 19 on
@@ -113,7 +117,9 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
   markup.
 - Dependency audit runs in CI as two slices — the whole tree and `--omit=dev` —
   next to the schema drift check, `prisma migrate status` against the CI
-  database, and failure-only Playwright artifacts (#186).
+  database, and failure-only Playwright artifacts (#186). `high/critical = 0` in
+  both slices; the dev-only ESLint chain keeps one low minimatch advisory
+  (GHSA-3924-r96c-gp9w), which the CI threshold deliberately does not fail on.
 - Request flow is capped with fixed windows and no new dependency: 30/min per
   address on `/api/webhooks/verso`, 1200/min on `/api/trpc/*`. The tRPC number is
   measured, not guessed — a full authenticated tour of 13 sections issues 14

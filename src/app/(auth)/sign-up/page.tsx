@@ -21,7 +21,12 @@ import { BrandMark } from "@/components/layout/brand"
 export default function SignUpPage() {
   const router = useRouter()
   const utils = trpc.useUtils()
-  const { data: status, isLoading } = trpc.onboarding.status.useQuery()
+  const {
+    data: status,
+    isLoading,
+    isError: statusFailed,
+    refetch: retryStatus,
+  } = trpc.onboarding.status.useQuery()
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -56,6 +61,29 @@ export default function SignUpPage() {
     )
   }
 
+  // Сбой проверки — не «регистрация закрыта»: показываем причину и даём
+  // повторить, иначе администратор на пустой базе решит, что установка сломана.
+  if (statusFailed) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-4">
+        <div className="w-full max-w-sm space-y-4 text-center">
+          <div className="flex flex-col items-center gap-3">
+            <BrandMark size={72} />
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold">Не удалось проверить установку</h1>
+              <p className="text-muted-foreground">
+                Сервер не ответил. Проверьте подключение и попробуйте ещё раз.
+              </p>
+            </div>
+          </div>
+          <Button className="w-full" onClick={() => retryStatus()}>
+            Повторить
+          </Button>
+        </div>
+      </main>
+    )
+  }
+
   if (!status?.needsSetup) {
     return (
       <main className="flex min-h-screen items-center justify-center p-4">
@@ -70,8 +98,8 @@ export default function SignUpPage() {
               </p>
             </div>
           </div>
-          <Button nativeButton={false} render={<Link href="/sign-in" />} className="w-full">
-            Войти
+          <Button asChild className="w-full">
+            <Link href="/sign-in">Войти</Link>
           </Button>
         </div>
       </main>
