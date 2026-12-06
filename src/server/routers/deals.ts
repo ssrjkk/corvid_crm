@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server"
 import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
@@ -20,7 +21,7 @@ import { createdAtWindow, valueWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dealStatusLabels, dayKeyInZone } from "@/lib/labels"
 import { roundMoney } from "@/lib/money"
-import { CustomEntityType, DealStatus } from "@/generated/prisma/client"
+import { CustomEntityType, DealStatus, StageKind } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
 
 /**
@@ -45,6 +46,11 @@ function dealsWhere(input: z.infer<typeof dealsFilterSchema> | undefined): Prism
     ...(createdAt ? { createdAt } : {}),
     ...(value ? { value } : {}),
   }
+}
+
+/** Статус сделки, который задаёт тип этапа (OPEN/WON/LOST). */
+function statusForStage(kind: StageKind): "OPEN" | "WON" | "LOST" {
+  return kind === StageKind.WON ? "WON" : kind === StageKind.LOST ? "LOST" : "OPEN"
 }
 
 export const dealsRouter = router({
@@ -157,6 +163,18 @@ export const dealsRouter = router({
         const firstStage = await prisma.pipelineStage.findFirst({ orderBy: { order: "asc" } })
         stageId = firstStage?.id
       }
+      const stage = stageId
+        ? await prisma.pipelineStage.findUnique({ where: { id: stageId } })
+        : null
+      if (stageId && !stage) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Этап не найден — обновите страницу",
+        })
+      }
+      // Сделка, созданная сразу в успешном/провальном этапе, не должна
+      // оставаться OPEN: статус и closedAt выводятся из типа этапа.
+      const status = stage ? statusForStage(stage.kind) : "OPEN"
       // Значения проверяются до записи; транзакция откатывает сделку целиком,
       // если хоть одно значение невалидно — «полусделка» невозможна.
       const rows = fields
@@ -164,7 +182,12 @@ export const dealsRouter = router({
         : []
       return prisma.$transaction(async (tx) => {
         const deal = await tx.deal.create({
-          data: { ...data, stageId },
+          data: {
+            ...data,
+            stageId,
+            status,
+            closedAt: status === "OPEN" ? null : new Date(),
+          },
           include: {
             stage: true,
             company: true,
@@ -222,7 +245,10 @@ export const dealsRouter = router({
     .input(z.object({ id: z.string(), stageId: z.string() }))
     .mutation(async ({ input }) => {
       const stage = await prisma.pipelineStage.findUnique({ where: { id: input.stageId } })
-      const status = stage?.name === "Выиграна" ? "WON" : stage?.name === "Проиграна" ? "LOST" : "OPEN"
+      if (!stage) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Этап не найден — обновите страницу" })
+      }
+      const status = statusForStage(stage.kind)
       return prisma.deal.update({
         where: { id: input.id },
         data: {
@@ -233,13 +259,40 @@ export const dealsRouter = router({
       })
     }),
 
+  /**
+   * Ручная смена статуса из списка/карточки. Держим доску согласованной:
+   * WON/LOST переносит сделку в первый этап соответствующего типа, OPEN —
+   * обратно в первый обычный этап (если он есть).
+   */
   updateStatus: authedProcedure
     .input(z.object({ id: z.string(), status: z.enum(["OPEN", "WON", "LOST"]) }))
     .mutation(async ({ input }) => {
+      const deal = await prisma.deal.findUnique({
+        where: { id: input.id },
+        select: { id: true, stage: { select: { kind: true } } },
+      })
+      if (!deal) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Сделка не найдена — обновите страницу" })
+      }
+      const targetKind =
+        input.status === "WON"
+          ? StageKind.WON
+          : input.status === "LOST"
+            ? StageKind.LOST
+            : StageKind.OPEN
+      const targetStage =
+        deal.stage?.kind === targetKind
+          ? undefined
+          : await prisma.pipelineStage.findFirst({
+              where: { kind: targetKind },
+              orderBy: { order: "asc" },
+              select: { id: true },
+            })
       return prisma.deal.update({
         where: { id: input.id },
         data: {
           status: input.status,
+          ...(targetStage ? { stageId: targetStage.id } : {}),
           closedAt: input.status !== "OPEN" ? new Date() : null,
         },
       })

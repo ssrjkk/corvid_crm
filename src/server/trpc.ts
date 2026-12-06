@@ -79,6 +79,14 @@ export const adminProcedure = t.procedure.use(requireUser).use(({ ctx, next }) =
   return next({ ctx: { ...ctx, role } })
 })
 
+/**
+ * Исключение ровно для мастера первого запуска: в пустой базе ещё нет
+ * сессии, которую можно требовать. Каждая процедура с этим билдером обязана
+ * сама проверять, что пользователей нет; для обычных чтений/мутаций есть
+ * authedProcedure и adminProcedure.
+ */
+export const anonymousProcedure = t.procedure
+
 export const router = t.router
 export const createCallerFactory = t.createCallerFactory
 export const createTRPCRouter = t.router

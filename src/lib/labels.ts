@@ -292,6 +292,18 @@ export function formatCompactMoney(value: number) {
   return String(value)
 }
 
+export const userRoleLabels: Record<string, string> = {
+  ADMIN: "Администратор",
+  MANAGER: "Менеджер",
+  VIEWER: "Наблюдатель",
+}
+
+export const stageKindLabels: Record<string, string> = {
+  OPEN: "В процессе",
+  WON: "Успех",
+  LOST: "Провал",
+}
+
 export const invoiceStatusLabels: Record<string, string> = {
   DRAFT: "Черновик",
   SENT: "Выставлен",

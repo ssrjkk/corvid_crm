@@ -3,6 +3,7 @@ import { z } from "zod"
 import { router, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { findBusinessPreset } from "@/lib/business-presets"
+import { StageKind } from "@/generated/prisma/client"
 
 /**
  * V36 «Пресеты бизнеса»: применяет отраслевой шаблон поверх текущей настройки.
@@ -52,7 +53,12 @@ export const presetsRouter = router({
             continue
           }
           await tx.pipelineStage.create({
-            data: { name: stage.name, color: stage.color, order: nextStageOrder },
+            data: {
+              name: stage.name,
+              color: stage.color,
+              order: nextStageOrder,
+              kind: stage.kind ?? StageKind.OPEN,
+            },
           })
           stageNames.add(stage.name)
           nextStageOrder += 1

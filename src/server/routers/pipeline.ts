@@ -2,7 +2,26 @@ import { TRPCError } from "@trpc/server"
 import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
+import { StageKind } from "@/generated/prisma/client"
 import { hexColorSchema, requiredText } from "../validation"
+
+/**
+ * Одинаковые имена этапов ломают шаблоны и путают воронку. Сравниваем без
+ * учёта регистра: «Оплата» и «оплата» для менеджера — один и тот же этап.
+ */
+async function assertStageNameFree(name: string, exceptId?: string) {
+  const normalized = name.trim().toLowerCase()
+  const stages = await prisma.pipelineStage.findMany({ select: { id: true, name: true } })
+  const duplicate = stages.some(
+    (stage) => stage.id !== exceptId && stage.name.trim().toLowerCase() === normalized
+  )
+  if (duplicate) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "Этап с таким названием уже есть",
+    })
+  }
+}
 
 export const pipelineRouter = router({
   getStages: authedProcedure.query(async () => {
@@ -25,9 +44,11 @@ export const pipelineRouter = router({
         name: requiredText("название этапа"),
         order: z.number().int().min(0, "Порядок — неотрицательное число").max(1000).default(0),
         color: hexColorSchema,
+        kind: z.nativeEnum(StageKind).default(StageKind.OPEN),
       })
     )
     .mutation(async ({ input }) => {
+      await assertStageNameFree(input.name)
       return prisma.pipelineStage.create({ data: input })
     }),
 
@@ -37,21 +58,57 @@ export const pipelineRouter = router({
         id: z.string(),
         name: requiredText("название этапа").optional(),
         color: hexColorSchema,
+        kind: z.nativeEnum(StageKind).optional(),
       })
     )
     .mutation(async ({ input }) => {
       const { id, ...data } = input
-      const stage = await prisma.pipelineStage.findUnique({ where: { id }, select: { id: true } })
+      const stage = await prisma.pipelineStage.findUnique({
+        where: { id },
+        select: { id: true, kind: true },
+      })
       if (!stage) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Этап не найден — обновите страницу" })
       }
-      return prisma.pipelineStage.update({ where: { id }, data })
+      if (data.name) await assertStageNameFree(data.name, id)
+
+      return prisma.$transaction(async (tx) => {
+        const updated = await tx.pipelineStage.update({ where: { id }, data })
+        // Тип этапа — источник истины для статуса сделок. При смене типа
+        // приводим статусы уже стоящих здесь сделок, иначе доска и аналитика
+        // разойдутся (карточка «Успех», а сделка всё ещё OPEN).
+        if (data.kind && data.kind !== stage.kind) {
+          await tx.deal.updateMany({
+            where: { stageId: id },
+            data: {
+              status: data.kind,
+              closedAt: data.kind === StageKind.OPEN ? null : new Date(),
+            },
+          })
+        }
+        return updated
+      })
     }),
 
   /** Перестановка: передаётся полный порядок id этапов. */
   reorderStages: adminProcedure
     .input(z.object({ ids: z.array(z.string()).min(1) }))
     .mutation(async ({ input }) => {
+      const existing = await prisma.pipelineStage.findMany({ select: { id: true } })
+      const existingIds = new Set(existing.map((stage) => stage.id))
+      const uniqueIds = new Set(input.ids)
+      // Устаревший или неполный список (другая вкладка удалила этап) раньше
+      // молча оставлял часть этапов со старым order и дырами в порядке.
+      if (
+        uniqueIds.size !== input.ids.length ||
+        input.ids.length !== existing.length ||
+        input.ids.some((id) => !existingIds.has(id))
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Список этапов устарел — обновите страницу",
+        })
+      }
       await prisma.$transaction(
         input.ids.map((id, index) =>
           prisma.pipelineStage.update({ where: { id }, data: { order: index } })
@@ -83,11 +140,11 @@ export const pipelineRouter = router({
     // т.к. <input type="color"> принимает только hex. Рендер использует токен-фолбэк.
     await prisma.pipelineStage.createMany({
       data: [
-        { name: "Новая", order: 0, color: "#94a3b8" },
-        { name: "Переговоры", order: 1, color: "#3b82f6" },
-        { name: "Договор", order: 2, color: "#f59e0b" },
-        { name: "Выиграна", order: 3, color: "#10b981" },
-        { name: "Проиграна", order: 4, color: "#ef4444" },
+        { name: "Новая", order: 0, color: "#94a3b8", kind: StageKind.OPEN },
+        { name: "Переговоры", order: 1, color: "#3b82f6", kind: StageKind.OPEN },
+        { name: "Договор", order: 2, color: "#f59e0b", kind: StageKind.OPEN },
+        { name: "Выиграна", order: 3, color: "#10b981", kind: StageKind.WON },
+        { name: "Проиграна", order: 4, color: "#ef4444", kind: StageKind.LOST },
       ],
     })
     return { created: 5 }

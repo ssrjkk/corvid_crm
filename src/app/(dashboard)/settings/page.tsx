@@ -21,7 +21,8 @@ import {
 } from "@/components/ui/select"
 import { customEntityTypeLabels, customFieldTypeLabels, fieldOptions } from "@/lib/custom-fields"
 import { businessPresets } from "@/lib/business-presets"
-import type { CustomEntityType, CustomFieldType } from "@/generated/prisma/client"
+import { stageKindLabels, userRoleLabels } from "@/lib/labels"
+import type { CustomEntityType, CustomFieldType, StageKind, UserRole } from "@/generated/prisma/client"
 import { usePermissions } from "@/lib/use-permissions"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { PICKER_INPUT } from "@/lib/list-limits"
@@ -35,9 +36,11 @@ export default function SettingsPage() {
   // <input type="color"> требует hex — это исключение из правила токенов, не UI-хардкод.
   const [newName, setNewName] = useState("")
   const [newColor, setNewColor] = useState("#7c5cff")
+  const [newKind, setNewKind] = useState<StageKind>("OPEN")
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState("")
   const [editColor, setEditColor] = useState("#94a3b8")
+  const [editKind, setEditKind] = useState<StageKind>("OPEN")
 
   const invalidate = () => {
     utils.pipeline.getStages.invalidate()
@@ -80,10 +83,16 @@ export default function SettingsPage() {
     reorder.mutate({ ids })
   }
 
-  const startEdit = (stage: { id: string; name: string; color?: string | null }) => {
+  const startEdit = (stage: {
+    id: string
+    name: string
+    color?: string | null
+    kind: StageKind
+  }) => {
     setEditingId(stage.id)
     setEditName(stage.name)
     setEditColor(stage.color ?? "#94a3b8")
+    setEditKind(stage.kind)
   }
 
   // ===== Кастомные поля (V32/V33 «Универсальность») =====
@@ -187,12 +196,42 @@ export default function SettingsPage() {
     onError: (error) => toast.error(error.message),
   })
 
+  // ===== Доступ: аккаунты и роли (V39) =====
+  // Публичной регистрации нет — сотрудников добавляет администратор.
+  const { data: me } = trpc.users.me.useQuery()
+  const { data: users = [], isLoading: usersLoading } = trpc.users.list.useQuery(undefined, {
+    enabled: canDelete,
+  })
+  const [newUserName, setNewUserName] = useState("")
+  const [newUserEmail, setNewUserEmail] = useState("")
+  const [newUserPassword, setNewUserPassword] = useState("")
+  const [newUserRole, setNewUserRole] = useState<UserRole>("VIEWER")
+
+  const createUser = trpc.users.create.useMutation({
+    onSuccess: (user) => {
+      utils.users.list.invalidate()
+      setNewUserName("")
+      setNewUserEmail("")
+      setNewUserPassword("")
+      setNewUserRole("VIEWER")
+      toast.success(`Аккаунт ${user.email} создан`)
+    },
+    onError: (error) => toast.error(error.message),
+  })
+  const setUserRole = trpc.users.setRole.useMutation({
+    onSuccess: () => {
+      utils.users.list.invalidate()
+      toast.success("Роль обновлена")
+    },
+    onError: (error) => toast.error(error.message),
+  })
+
   const moveField = (index: number, direction: -1 | 1) => {
     const next = index + direction
     if (next < 0 || next >= fields.length) return
     const ids = fields.map((f) => f.id)
     ;[ids[index], ids[next]] = [ids[next], ids[index]]
-    reorderFields.mutate({ ids })
+    reorderFields.mutate({ entityType: fieldEntityType, ids })
   }
 
   const startFieldEdit = (field: { id: string; label: string; type: string; options: unknown }) => {
@@ -304,6 +343,140 @@ export default function SettingsPage() {
       {canDelete && (
         <Card>
           <CardHeader>
+            <CardTitle>Доступ: сотрудники и роли</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Публичной регистрации нет. Создайте аккаунт и передайте сотруднику email и
+              пароль. Сервер применяет новую роль немедленно: «Наблюдатель» только читает,
+              «Менеджер» пишет без удаления, «Администратор» управляет всем, включая
+              настройки и доступы.
+            </p>
+            <form
+              className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_10rem_auto] lg:items-end"
+              onSubmit={(event) => {
+                event.preventDefault()
+                createUser.mutate({
+                  name: newUserName,
+                  email: newUserEmail,
+                  password: newUserPassword,
+                  role: newUserRole,
+                })
+              }}
+            >
+              <div className="grid gap-2">
+                <Label htmlFor="user-name">Имя</Label>
+                <Input
+                  id="user-name"
+                  value={newUserName}
+                  onChange={(event) => setNewUserName(event.target.value)}
+                  autoComplete="off"
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="user-email">Email</Label>
+                <Input
+                  id="user-email"
+                  type="email"
+                  value={newUserEmail}
+                  onChange={(event) => setNewUserEmail(event.target.value)}
+                  autoComplete="off"
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="user-password">Пароль</Label>
+                <Input
+                  id="user-password"
+                  type="password"
+                  value={newUserPassword}
+                  onChange={(event) => setNewUserPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="user-role">Роль</Label>
+                <Select
+                  value={newUserRole}
+                  onValueChange={(next: string | null) =>
+                    setNewUserRole((next ?? "VIEWER") as UserRole)
+                  }
+                  items={userRoleLabels}
+                >
+                  <SelectTrigger id="user-role" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(userRoleLabels) as UserRole[]).map((role) => (
+                      <SelectItem key={role} value={role}>
+                        {userRoleLabels[role]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button type="submit" disabled={createUser.isPending}>
+                <Plus className="mr-2 h-4 w-4" />
+                {createUser.isPending ? "Создаю…" : "Добавить"}
+              </Button>
+            </form>
+
+            <div className="space-y-2">
+              {usersLoading ? (
+                <p className="text-sm text-muted-foreground">Загрузка…</p>
+              ) : (
+                users.map((user) => (
+                  <div
+                    key={user.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
+                        <span className="[overflow-wrap:anywhere]">{user.name}</span>
+                        {user.id === me?.id && <Badge variant="secondary">Это вы</Badge>}
+                      </div>
+                      <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                        {user.email}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Label htmlFor={`user-role-${user.id}`} className="text-xs text-muted-foreground">
+                        Роль
+                      </Label>
+                      <Select
+                        value={user.role}
+                        onValueChange={(next: string | null) =>
+                          next && setUserRole.mutate({ id: user.id, role: next as UserRole })
+                        }
+                        items={userRoleLabels}
+                        disabled={user.id === me?.id || setUserRole.isPending}
+                      >
+                        <SelectTrigger id={`user-role-${user.id}`} className="w-44">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(Object.keys(userRoleLabels) as UserRole[]).map((role) => (
+                            <SelectItem key={role} value={role}>
+                              {userRoleLabels[role]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {canDelete && (
+        <Card>
+          <CardHeader>
             <CardTitle>Новый этап</CardTitle>
           </CardHeader>
           <CardContent>
@@ -315,6 +488,7 @@ export default function SettingsPage() {
                 createStage.mutate({
                   name: newName.trim(),
                   color: newColor,
+                  kind: newKind,
                   order: stages.length,
                 })
               }}
@@ -329,7 +503,26 @@ export default function SettingsPage() {
                   required
                 />
               </div>
-              <div className="flex items-end gap-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="grid gap-2">
+                  <Label htmlFor="stage-kind">Тип</Label>
+                  <Select
+                    value={newKind}
+                    onValueChange={(next: string | null) => setNewKind((next ?? "OPEN") as StageKind)}
+                    items={stageKindLabels}
+                  >
+                    <SelectTrigger id="stage-kind" className="w-40">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(stageKindLabels) as StageKind[]).map((kind) => (
+                        <SelectItem key={kind} value={kind}>
+                          {stageKindLabels[kind]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <div className="grid gap-2">
                   <Label htmlFor="stage-color">Цвет</Label>
                   <input
@@ -386,10 +579,33 @@ export default function SettingsPage() {
                         onChange={(event) => setEditColor(event.target.value)}
                         className="h-9 w-12 cursor-pointer rounded-md border bg-transparent"
                       />
+                      <Select
+                        value={editKind}
+                        onValueChange={(next: string | null) => setEditKind((next ?? "OPEN") as StageKind)}
+                        items={stageKindLabels}
+                      >
+                        <SelectTrigger aria-label="Тип этапа" className="w-40">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(Object.keys(stageKindLabels) as StageKind[]).map((kind) => (
+                            <SelectItem key={kind} value={kind}>
+                              {stageKindLabels[kind]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                       <Button
                         size="sm"
                         disabled={updateStage.isPending}
-                        onClick={() => updateStage.mutate({ id: stage.id, name: editName.trim(), color: editColor })}
+                        onClick={() =>
+                          updateStage.mutate({
+                            id: stage.id,
+                            name: editName.trim(),
+                            color: editColor,
+                            kind: editKind,
+                          })
+                        }
                       >
                         <Save className="mr-1 h-4 w-4" />
                         Сохранить
@@ -401,7 +617,12 @@ export default function SettingsPage() {
                     </div>
                   ) : (
                     <div className="min-w-0">
-                      <div className="font-medium [overflow-wrap:anywhere]">{stage.name}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium [overflow-wrap:anywhere]">{stage.name}</span>
+                        {stage.kind !== "OPEN" && (
+                          <Badge variant="secondary">{stageKindLabels[stage.kind]}</Badge>
+                        )}
+                      </div>
                       <div className="text-xs text-muted-foreground">
                         Сделок на этапе: {stage.deals.length}
                       </div>
@@ -436,6 +657,8 @@ export default function SettingsPage() {
           )}
           <p className="pt-2 text-xs text-muted-foreground">
             Этап нельзя удалить, пока на нём есть сделки. Порядок определяет колонки на воронке.
+            Тип «Успех» или «Провал» задаёт статус сделки при переносе — имя этапа можно менять
+            свободно. Смена типа обновит статусы сделок, которые уже стоят на этапе.
           </p>
         </CardContent>
       </Card>

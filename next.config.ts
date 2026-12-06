@@ -27,7 +27,10 @@ export const CSP_HEADER = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  "upgrade-insecure-requests",
+  // Без upgrade-insecure-requests: CRM ставят и на HTTP (localhost, LAN).
+  // Директива превращала prefetch «/dashboard» в https://localhost:3000/dashboard
+  // и браузер падал с ERR_SSL_PROTOCOL_ERROR. С 'self' в default-src
+  // посторонние http-ресурсы и так запрещены.
 ].join("; ");
 
 // Замер того же дерева: из 21 тега `<script src>` на /dashboard integrity носят 6,

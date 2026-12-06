@@ -64,9 +64,25 @@ describe("customFields: определения", () => {
 
   it("reorder отдаёт поля в переданном порядке", async () => {
     const admin = makeCaller("ADMIN")
-    const reordered = await admin.customFields.reorder({ ids: [typeFieldId, areaFieldId] })
+    const reordered = await admin.customFields.reorder({
+      entityType: "DEAL",
+      ids: [typeFieldId, areaFieldId],
+    })
     expect(reordered.map((f) => f.id)).toEqual([typeFieldId, areaFieldId])
-    await admin.customFields.reorder({ ids: [areaFieldId, typeFieldId] })
+    await admin.customFields.reorder({
+      entityType: "DEAL",
+      ids: [areaFieldId, typeFieldId],
+    })
+  })
+
+  it("reorder неполного или устаревшего списка отклоняется", async () => {
+    const admin = makeCaller("ADMIN")
+    await expect(
+      admin.customFields.reorder({ entityType: "DEAL", ids: [areaFieldId] })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    await expect(
+      admin.customFields.reorder({ entityType: "DEAL", ids: [areaFieldId, areaFieldId] })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
   })
 
   it("переименование в дубликат отклоняется", async () => {
@@ -322,5 +338,41 @@ describe("customFields: контакты (V33)", () => {
     await admin.contacts.update({ id: contact.id, fields: [] })
     const loaded = await admin.contacts.getById({ id: contact.id })
     expect(loaded?.customFields).toHaveLength(0)
+  })
+})
+
+describe("customFields.update: сужение SELECT чистит значения у всех сущностей (V39)", () => {
+  it("компания и контакт не хранят выпавший вариант", async () => {
+    const admin = makeCaller("ADMIN")
+    const companyField = await admin.customFields.create({
+      entityType: "COMPANY",
+      label: "Статус клиента",
+      type: "SELECT",
+      options: ["Активный", "Спящий"],
+    })
+    const contactField = await admin.customFields.create({
+      entityType: "CONTACT",
+      label: "Канал связи",
+      type: "SELECT",
+      options: ["Телефон", "Email"],
+    })
+    const company = await admin.companies.create({
+      name: "ООО Сужение",
+      fields: [{ fieldId: companyField.id, value: "Спящий" }],
+    })
+    const contact = await admin.contacts.create({
+      firstName: "Сужение",
+      fields: [{ fieldId: contactField.id, value: "Email" }],
+    })
+
+    await admin.customFields.update({ id: companyField.id, options: ["Активный"] })
+    await admin.customFields.update({ id: contactField.id, options: ["Телефон"] })
+
+    const loadedCompany = await admin.companies.getById({ id: company.id })
+    const loadedContact = await admin.contacts.getById({ id: contact.id })
+    expect(loadedCompany?.customFields).toHaveLength(0)
+    expect(loadedContact?.customFields).toHaveLength(0)
+    expect(await prisma.companyFieldValue.count({ where: { fieldId: companyField.id } })).toBe(0)
+    expect(await prisma.contactFieldValue.count({ where: { fieldId: contactField.id } })).toBe(0)
   })
 })

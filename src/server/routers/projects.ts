@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server"
 import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
@@ -111,13 +112,50 @@ export const projectsRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      return prisma.project.create({
-        data: {
-          ...input,
-          startDate: input.startDate ? new Date(input.startDate) : null,
-          deadline: input.deadline ? new Date(input.deadline) : null,
-        },
+      const deal = await prisma.deal.findUnique({
+        where: { id: input.dealId },
+        select: { id: true },
       })
+      if (!deal) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Сделка не найдена — обновите страницу",
+        })
+      }
+      const existing = await prisma.project.findUnique({
+        where: { dealId: input.dealId },
+        select: { id: true },
+      })
+      if (existing) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "У этой сделки уже есть проект — откройте его в списке",
+        })
+      }
+      try {
+        return await prisma.project.create({
+          data: {
+            ...input,
+            startDate: input.startDate ? new Date(input.startDate) : null,
+            deadline: input.deadline ? new Date(input.deadline) : null,
+          },
+        })
+      } catch (error) {
+        // Гонка двух вкладок: уникальность dealId подтверждает та же ошибка,
+        // но пользователь должен увидеть понятный конфликт, а не «Внутреннюю».
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error as { code?: unknown }).code === "P2002"
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "У этой сделки уже есть проект — откройте его в списке",
+          })
+        }
+        throw error
+      }
     }),
 
   update: authedProcedure

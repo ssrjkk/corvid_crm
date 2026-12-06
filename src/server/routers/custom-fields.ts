@@ -107,11 +107,13 @@ export const customFieldsRouter = router({
           })
 
           // Сузили список вариантов → значения вне списка теряют смысл:
-          // удаляем их в той же транзакции (нет компромисса «мусор в БД»).
+          // удаляем их у ВСЕХ сущностей в той же транзакции. Раньше чистились
+          // только сделки, а у компаний/контактов оставались «мёртвые» варианты.
           if (field.type === "SELECT" && options !== undefined) {
-            await tx.dealFieldValue.deleteMany({
-              where: { fieldId: id, value: { notIn: options } },
-            })
+            const stale = { fieldId: id, value: { notIn: options } }
+            await tx.dealFieldValue.deleteMany({ where: stale })
+            await tx.companyFieldValue.deleteMany({ where: stale })
+            await tx.contactFieldValue.deleteMany({ where: stale })
           }
           return updated
         })
@@ -120,10 +122,35 @@ export const customFieldsRouter = router({
       }
     }),
 
-  /** Перестановка: передаётся полный порядок id полей (как у этапов). */
+  /**
+   * Перестановка внутри одной сущности: передаётся полный порядок id полей
+   * этой сущности (как у этапов). Неполный/устаревший список отклоняется,
+   * иначе часть полей оставалась с прежним order и дырами.
+   */
   reorder: adminProcedure
-    .input(z.object({ ids: z.array(z.string()).min(1) }))
+    .input(
+      z.object({
+        entityType: entityTypeSchema,
+        ids: z.array(z.string()).min(1),
+      })
+    )
     .mutation(async ({ input }) => {
+      const existing = await prisma.customField.findMany({
+        where: { entityType: input.entityType },
+        select: { id: true },
+      })
+      const existingIds = new Set(existing.map((field) => field.id))
+      const uniqueIds = new Set(input.ids)
+      if (
+        uniqueIds.size !== input.ids.length ||
+        input.ids.length !== existing.length ||
+        input.ids.some((id) => !existingIds.has(id))
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Список полей устарел — обновите страницу",
+        })
+      }
       await prisma.$transaction(
         input.ids.map((id, index) =>
           prisma.customField.update({ where: { id }, data: { order: index } })

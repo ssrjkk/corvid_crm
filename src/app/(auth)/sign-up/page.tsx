@@ -1,35 +1,80 @@
 "use client"
 
 import { useState } from "react"
-import { authClient } from "@/lib/auth-client"
-import { ruAuthError } from "@/lib/auth-errors"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { BrandMark } from "@/components/layout/brand"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { trpc } from "@/lib/trpc/client"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { BrandMark } from "@/components/layout/brand"
 
+/**
+ * Мастер первого запуска (V39).
+ *
+ * Публичной регистрации больше нет: аккаунты сотрудников создаёт ADMIN
+ * в Настройках. Здесь — единственное исключение: пока в базе нет ни одного
+ * пользователя, можно создать первого администратора. Сервер проверяет это
+ * внутри транзакции, поэтому обойти страницу и создать второго «первого»
+ * администратора нельзя.
+ */
 export default function SignUpPage() {
   const router = useRouter()
+  const utils = trpc.useUtils()
+  const { data: status, isLoading } = trpc.onboarding.status.useQuery()
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
-  const [loading, setLoading] = useState(false)
+  const [confirm, setConfirm] = useState("")
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setLoading(true)
-    await authClient.signUp.email(
-      { name, email, password },
-      {
-        onSuccess: () => router.push("/dashboard"),
-        onError: (ctx) => {
-          console.error("[auth]", ctx.error.code, ctx.error.message)
-          toast.error(ruAuthError(ctx.error))
-          setLoading(false)
-        },
-      }
+  const createAdmin = trpc.onboarding.createFirstAdmin.useMutation({
+    onSuccess: () => {
+      utils.onboarding.status.invalidate()
+      toast.success("Администратор создан — войдите с этим email")
+      router.push("/sign-in")
+    },
+    onError: (error) => {
+      utils.onboarding.status.invalidate()
+      toast.error(error.message)
+    },
+  })
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
+    if (password !== confirm) {
+      toast.error("Пароли не совпадают")
+      return
+    }
+    createAdmin.mutate({ name, email, password })
+  }
+
+  if (isLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-4">
+        <p className="text-sm text-muted-foreground">Проверяю состояние установки…</p>
+      </main>
+    )
+  }
+
+  if (!status?.needsSetup) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-4">
+        <div className="w-full max-w-sm space-y-4 text-center">
+          <div className="flex flex-col items-center gap-3">
+            <BrandMark size={72} />
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold">Регистрация закрыта</h1>
+              <p className="text-muted-foreground">
+                Аккаунты сотрудников создаёт администратор в разделе «Настройки».
+                Если вы уже зарегистрированы — войдите.
+              </p>
+            </div>
+          </div>
+          <Button nativeButton={false} render={<Link href="/sign-in" />} className="w-full">
+            Войти
+          </Button>
+        </div>
+      </main>
     )
   }
 
@@ -39,8 +84,11 @@ export default function SignUpPage() {
         <div className="flex flex-col items-center gap-3 text-center">
           <BrandMark size={72} />
           <div className="space-y-2">
-            <h1 className="text-2xl font-bold">Регистрация</h1>
-            <p className="text-muted-foreground">Создайте аккаунт</p>
+            <h1 className="text-2xl font-bold">Первый запуск</h1>
+            <p className="text-muted-foreground">
+              Создайте администратора CRM. Это единственная публичная регистрация —
+              дальше аккаунты добавляются в Настройках.
+            </p>
           </div>
         </div>
         <Input
@@ -49,6 +97,7 @@ export default function SignUpPage() {
           aria-label="Имя"
           value={name}
           onChange={(e) => setName(e.target.value)}
+          autoComplete="name"
           required
         />
         <Input
@@ -57,19 +106,31 @@ export default function SignUpPage() {
           aria-label="Email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          autoComplete="email"
           required
         />
         <Input
           type="password"
-          placeholder="Пароль"
+          placeholder="Пароль (от 8 символов)"
           aria-label="Пароль"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          autoComplete="new-password"
           required
           minLength={8}
         />
-        <Button type="submit" className="w-full" disabled={loading}>
-          {loading ? "Регистрация..." : "Зарегистрироваться"}
+        <Input
+          type="password"
+          placeholder="Повторите пароль"
+          aria-label="Повторите пароль"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          autoComplete="new-password"
+          required
+          minLength={8}
+        />
+        <Button type="submit" className="w-full" disabled={createAdmin.isPending}>
+          {createAdmin.isPending ? "Создаю…" : "Создать администратора"}
         </Button>
         <p className="text-center text-sm text-muted-foreground">
           Уже есть аккаунт?{" "}

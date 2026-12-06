@@ -35,6 +35,14 @@ describe("presets.applyPreset: отраслевые шаблоны", () => {
       "Закрыта",
     ])
     expect(stages.map((stage) => stage.order)).toEqual([0, 1, 2, 3, 4, 5])
+    expect(stages.map((stage) => stage.kind)).toEqual([
+      "OPEN",
+      "OPEN",
+      "OPEN",
+      "OPEN",
+      "OPEN",
+      "WON",
+    ])
 
     const fields = await prisma.customField.findMany({
       orderBy: [{ entityType: "asc" }, { order: "asc" }],

@@ -70,6 +70,60 @@ describe("pipeline: управление этапами", () => {
       code: "FORBIDDEN",
     })
   })
+
+  it("дубликат имени этапа отклоняется понятным CONFLICT", async () => {
+    const admin = makeCaller("ADMIN")
+    const error = await admin.pipeline
+      .createStage({ name: "Оплата" })
+      .catch((error: unknown) => error)
+    expect(error).toMatchObject({ code: "CONFLICT" })
+    expect(trpcToastMessage(error as { code: string; message: string })).toMatch(/названием/)
+
+    // Регистр не делает этап новым: «оплата» — тот же этап.
+    await expect(
+      admin.pipeline.createStage({ name: "оплата" })
+    ).rejects.toMatchObject({ code: "CONFLICT" })
+  })
+
+  it("reorderStages неполного/устаревшего списка отклоняется", async () => {
+    const admin = makeCaller("ADMIN")
+    const list = await admin.pipeline.getStages()
+    await expect(
+      admin.pipeline.reorderStages({ ids: list.slice(0, -1).map((stage) => stage.id) })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    await expect(
+      admin.pipeline.reorderStages({ ids: [list[0].id, list[0].id, ...list.slice(1).map((s) => s.id)] })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+  })
+
+  it("статус сделки определяется типом этапа, а не его именем", async () => {
+    const admin = makeCaller("ADMIN")
+    const won = (await admin.pipeline.getStages()).find((stage) => stage.kind === "WON")
+    expect(won).toBeDefined()
+    // Переименовываем успешный этап — WON не должен потеряться.
+    await admin.pipeline.updateStage({ id: won!.id, name: "Успешно закрыта" })
+    const deal = await admin.deals.create({ title: "Проверка типа этапа" })
+    const moved = await admin.deals.updateStage({ id: deal.id, stageId: won!.id })
+    expect(moved.status).toBe("WON")
+    expect(moved.closedAt).not.toBeNull()
+  })
+
+  it("смена типа этапа приводит статусы стоящих на нём сделок", async () => {
+    const admin = makeCaller("ADMIN")
+    const stage = await admin.pipeline.createStage({ name: "Этап под смену типа" })
+    const deal = await admin.deals.create({ title: "Сделка на смене типа", stageId: stage.id })
+    expect(deal.status).toBe("OPEN")
+
+    await admin.pipeline.updateStage({ id: stage.id, kind: "WON" })
+    let loaded = await admin.deals.getById({ id: deal.id })
+    expect(loaded?.status).toBe("WON")
+    expect(loaded?.closedAt).not.toBeNull()
+
+    await admin.pipeline.updateStage({ id: stage.id, kind: "OPEN" })
+    loaded = await admin.deals.getById({ id: deal.id })
+    expect(loaded?.status).toBe("OPEN")
+    expect(loaded?.closedAt).toBeNull()
+  })
 })
 
 describe("deals.tags", () => {

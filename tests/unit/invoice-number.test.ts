@@ -3,21 +3,37 @@ import {
   createInvoiceWithNumber,
   formatInvoiceNumber,
   isUniqueViolation,
+  parseInvoiceSequence,
 } from "@/server/invoice-number"
 
 /**
- * V26 «Целостность»: номер счёта INV-0001 по count — при двух одновременных
- * create оба читают одинаковый count → одинаковый номер → P2002. Ретрай
- * с пересчётом номера выдаёт следующий свободный номер (SQLite сериализует
- * запись). Здесь проверяется чистая логика с инъекцией зависимостей —
- * реальную гонку сериально не воспроизвести.
+ * V26/V39 «Целостность»: номер счёта — максимальный суффикс + 1, а не count.
+ * После удаления счёта count выдавал занятый номер; теперь это невозможно.
+ * При двух одновременных create оба читают одинаковый максимум → P2002,
+ * ретрай пересчитывает номер (SQLite сериализует запись). Здесь проверяется
+ * чистая логика с инъекцией зависимостей — реальную гонку не воспроизвести.
  */
 describe("formatInvoiceNumber", () => {
   it("паддинг до 4 знаков", () => {
-    expect(formatInvoiceNumber(0)).toBe("INV-0001")
-    expect(formatInvoiceNumber(9)).toBe("INV-0010")
-    expect(formatInvoiceNumber(123)).toBe("INV-0124")
-    expect(formatInvoiceNumber(9999)).toBe("INV-10000")
+    expect(formatInvoiceNumber(1)).toBe("INV-0001")
+    expect(formatInvoiceNumber(10)).toBe("INV-0010")
+    expect(formatInvoiceNumber(124)).toBe("INV-0124")
+    expect(formatInvoiceNumber(10000)).toBe("INV-10000")
+  })
+})
+
+describe("parseInvoiceSequence", () => {
+  it("разбирает стандартный номер", () => {
+    expect(parseInvoiceSequence("INV-0001")).toBe(1)
+    expect(parseInvoiceSequence("INV-0042")).toBe(42)
+    expect(parseInvoiceSequence(" INV-10000 ")).toBe(10000)
+  })
+
+  it("нестандартные номера не участвуют в максимуме", () => {
+    expect(parseInvoiceSequence("42")).toBe(0)
+    expect(parseInvoiceSequence("INV-")).toBe(0)
+    expect(parseInvoiceSequence("INV-abc")).toBe(0)
+    expect(parseInvoiceSequence("СЧЁТ-0007")).toBe(0)
   })
 })
 

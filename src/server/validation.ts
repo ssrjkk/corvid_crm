@@ -86,6 +86,19 @@ export const emailSchema = z
   .optional()
   .or(z.literal(""))
 
+/** Обязательный email для аккаунта (регистрация/создание пользователя). */
+export const requiredEmailSchema = z
+  .string()
+  .trim()
+  .max(LIMITS.email, `Email — до ${LIMITS.email} символов`)
+  .email("Некорректный email")
+
+/** Пароль аккаунта: тот же минимум, что был у формы регистрации. */
+export const passwordSchema = z
+  .string()
+  .min(8, "Пароль — не короче 8 символов")
+  .max(128, "Пароль — не длиннее 128 символов")
+
 /** Телефон: только лимит — форматов слишком много для регексов. */
 export const phoneSchema = z
   .string()

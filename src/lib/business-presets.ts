@@ -1,4 +1,4 @@
-import type { CustomEntityType, CustomFieldType } from "@/generated/prisma/client"
+import type { CustomEntityType, CustomFieldType, StageKind } from "@/generated/prisma/client"
 
 /**
  * V36 «Пресеты бизнеса»: один клик превращает пустую установку в рабочий
@@ -28,7 +28,7 @@ export type BusinessPreset = {
   name: string
   /** Одна строка: кому и зачем подходит. */
   tagline: string
-  stages: readonly { name: string; color: string }[]
+  stages: readonly { name: string; color: string; kind?: StageKind }[]
   fields: readonly PresetField[]
 }
 
@@ -41,8 +41,8 @@ export const businessPresets = [
       { name: "Новая", color: "#94a3b8" },
       { name: "Переговоры", color: "#3b82f6" },
       { name: "Договор", color: "#f59e0b" },
-      { name: "Выиграна", color: "#10b981" },
-      { name: "Проиграна", color: "#ef4444" },
+      { name: "Выиграна", color: "#10b981", kind: "WON" },
+      { name: "Проиграна", color: "#ef4444", kind: "LOST" },
     ],
     fields: [],
   },
@@ -56,7 +56,7 @@ export const businessPresets = [
       { name: "Смета", color: "#f59e0b" },
       { name: "В работе", color: "#14b8a6" },
       { name: "Сдача", color: "#0ea5e9" },
-      { name: "Закрыта", color: "#10b981" },
+      { name: "Закрыта", color: "#10b981", kind: "WON" },
     ],
     fields: [
       {
@@ -78,7 +78,7 @@ export const businessPresets = [
       { name: "Показ", color: "#3b82f6" },
       { name: "Бронь", color: "#f59e0b" },
       { name: "Сделка", color: "#14b8a6" },
-      { name: "Закрыта", color: "#10b981" },
+      { name: "Закрыта", color: "#10b981", kind: "WON" },
     ],
     fields: [
       {
@@ -100,7 +100,7 @@ export const businessPresets = [
       { name: "Диагностика", color: "#3b82f6" },
       { name: "Согласование", color: "#f59e0b" },
       { name: "Ремонт", color: "#14b8a6" },
-      { name: "Выдача", color: "#10b981" },
+      { name: "Выдача", color: "#10b981", kind: "WON" },
     ],
     fields: [
       { entityType: "DEAL", label: "Автомобиль", type: "TEXT" },
@@ -117,7 +117,7 @@ export const businessPresets = [
       { name: "Квалификация", color: "#3b82f6" },
       { name: "Предложение", color: "#f59e0b" },
       { name: "Договор", color: "#14b8a6" },
-      { name: "Оплата", color: "#10b981" },
+      { name: "Оплата", color: "#10b981", kind: "WON" },
     ],
     fields: [
       {

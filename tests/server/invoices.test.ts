@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
+import { prisma } from "@/lib/prisma"
 import { makeCaller, resetDb } from "../helpers"
 import { invoiceTotal } from "@/lib/money"
 
@@ -60,8 +61,8 @@ describe("invoices.create: целостность номеров (V26)", () => {
     })
     await caller.invoices.delete({ id: victim.id })
 
-    // Семантика «номер по количеству»: следующий счёт может занять номер
-    // удалённого — это допустимо, UNIQUE-конфликта быть не должно.
+    // Удалён последний номер — максимум уменьшился, номер можно выдать снова.
+    // UNIQUE-конфликта быть не должно.
     const again = await caller.invoices.create({
       items: [{ name: "Работы", qty: 1, price: 100 }],
     })
@@ -158,5 +159,29 @@ describe("invoices: сохранённый итог = суммы позиций 
     expect(row, "новых счетов нет в списке — фильтр страницы ломается").toBeDefined()
     expect(row?.total).toBe(detail.total)
     expect(detail.total).toBe(invoiceTotal(detail.items))
+  })
+})
+
+describe("invoices.create: нумерация после удаления (V39)", () => {
+  it("не пытается занять номер существующего счёта и не уходит в ретраи", async () => {
+    // Чистим счета, чтобы номера были плотными и баг «count + 1» был
+    // детерминированным: 0001, 0002, 0003 → удалили 0002 → счёт 0004.
+    await prisma.invoiceItem.deleteMany()
+    await prisma.invoice.deleteMany()
+    const caller = makeCaller("ADMIN")
+    const make = () =>
+      caller.invoices.create({ items: [{ name: "Работы", qty: 1, price: 100 }] })
+
+    expect((await make()).number).toBe("INV-0001")
+    const second = await make()
+    expect(second.number).toBe("INV-0002")
+    expect((await make()).number).toBe("INV-0003")
+
+    await caller.invoices.delete({ id: second.id })
+    const next = await make()
+    expect(next.number).toBe("INV-0004")
+
+    const numbers = (await caller.invoices.getAll()).map((invoice) => invoice.number)
+    expect(new Set(numbers).size).toBe(numbers.length)
   })
 })

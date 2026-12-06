@@ -1,7 +1,11 @@
 import { z } from "zod"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
-import { createInvoiceWithNumber, formatInvoiceNumber } from "../invoice-number"
+import {
+  createInvoiceWithNumber,
+  formatInvoiceNumber,
+  parseInvoiceSequence,
+} from "../invoice-number"
 import { defaultCurrencySchema } from "../currency"
 import {
   invoiceItemsSchema,
@@ -104,12 +108,20 @@ export const invoicesRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      // Номер: INV-0001 по количеству уже существующих счетов; при гонке
-      // (одинаковый count у двух параллельных create) — ретрай с пересчётом,
-      // иначе UNIQUE-конфликт доходил бы до тоста как «Внутренняя ошибка».
+      // Номер: максимальный суффикс + 1 (не count — после удаления счёта
+      // count выдавал уже занятый номер). При гонке двух create — ретрай
+      // с пересчётом максимума, иначе UNIQUE-конфликт доходил бы до тоста
+      // как «Внутренняя ошибка».
       return createInvoiceWithNumber(
         3,
-        async () => formatInvoiceNumber(await prisma.invoice.count()),
+        async () => {
+          const existing = await prisma.invoice.findMany({ select: { number: true } })
+          const max = existing.reduce(
+            (highest, invoice) => Math.max(highest, parseInvoiceSequence(invoice.number)),
+            0
+          )
+          return formatInvoiceNumber(max + 1)
+        },
         (number) =>
           prisma.invoice.create({
             data: {

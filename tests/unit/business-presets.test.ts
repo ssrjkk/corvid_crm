@@ -29,6 +29,15 @@ describe("businessPresets: целостность определений", () =>
     }
   })
 
+  it("у каждого шаблона ровно один успешный этап и не больше одного провального", () => {
+    for (const preset of businessPresets) {
+      const kinds = preset.stages.map((stage) => stage.kind ?? "OPEN")
+      expect(kinds.filter((kind) => kind === "WON")).toHaveLength(1)
+      expect(kinds.filter((kind) => kind === "LOST").length).toBeLessThanOrEqual(1)
+      expect(kinds.every((kind) => ["OPEN", "WON", "LOST"].includes(kind))).toBe(true)
+    }
+  })
+
   it("поля уникальны в рамках сущности; SELECT всегда с непустыми вариантами", () => {
     for (const preset of businessPresets) {
       const keys = preset.fields.map((field) => `${field.entityType}:${field.label}`)

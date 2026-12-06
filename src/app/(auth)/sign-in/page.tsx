@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { authClient } from "@/lib/auth-client"
+import { trpc } from "@/lib/trpc/client"
 import { ruAuthError } from "@/lib/auth-errors"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -15,6 +16,8 @@ export default function SignInPage() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
+  // Публичной регистрации нет; ссылка нужна только на самом первом запуске.
+  const { data: onboarding } = trpc.onboarding.status.useQuery()
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -61,12 +64,18 @@ export default function SignInPage() {
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? "Вход..." : "Войти"}
         </Button>
-        <p className="text-center text-sm text-muted-foreground">
-          Нет аккаунта?{" "}
-          <Link href="/sign-up" className="underline">
-            Зарегистрироваться
-          </Link>
-        </p>
+        {onboarding?.needsSetup ? (
+          <p className="text-center text-sm text-muted-foreground">
+            Первый запуск?{" "}
+            <Link href="/sign-up" className="underline">
+              Создать администратора
+            </Link>
+          </p>
+        ) : (
+          <p className="text-center text-sm text-muted-foreground">
+            Аккаунты сотрудников создаёт администратор в «Настройках».
+          </p>
+        )}
       </form>
     </main>
   )

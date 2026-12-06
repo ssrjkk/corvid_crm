@@ -71,23 +71,23 @@ async function main() {
   // и падал на пустой базе (INV-0001 нет → клик по таймауту; воронка пуста →
   // recharts-svg не рендерится → CSP-тест падает).
   const STAGES = [
-    { name: "Новая", order: 0, color: "#94a3b8" },
-    { name: "Переговоры", order: 1, color: "#3b82f6" },
-    { name: "Договор", order: 2, color: "#f59e0b" },
-    { name: "Выиграна", order: 3, color: "#10b981" },
-    { name: "Проиграна", order: 4, color: "#ef4444" },
+    { name: "Новая", order: 0, color: "#94a3b8", kind: "OPEN" },
+    { name: "Переговоры", order: 1, color: "#3b82f6", kind: "OPEN" },
+    { name: "Договор", order: 2, color: "#f59e0b", kind: "OPEN" },
+    { name: "Выиграна", order: 3, color: "#10b981", kind: "WON" },
+    { name: "Проиграна", order: 4, color: "#ef4444", kind: "LOST" },
   ]
 
   let firstStageId
   const stageCount = db.prepare("SELECT COUNT(*) AS c FROM PipelineStage").get().c
   if (stageCount === 0) {
     const insertStage = db.prepare(
-      'INSERT INTO PipelineStage (id, name, "order", color, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO PipelineStage (id, name, "order", color, kind, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)'
     )
     for (const stage of STAGES) {
       const id = genId()
       firstStageId ??= id
-      insertStage.run(id, stage.name, stage.order, stage.color, now(), now())
+      insertStage.run(id, stage.name, stage.order, stage.color, stage.kind, now(), now())
     }
     console.log(`created: ${STAGES.length} этапов воронки`)
   } else {

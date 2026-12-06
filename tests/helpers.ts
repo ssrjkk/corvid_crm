@@ -21,14 +21,25 @@ export async function resetDb() {
   await prisma.pipelineStage.deleteMany()
   await prisma.contact.deleteMany()
   await prisma.company.deleteMany()
+  // Аккаунты тоже не должны протекать между файлами: мастер первого запуска
+  // и управление ролями опираются на количество пользователей в базе.
+  await prisma.session.deleteMany()
+  await prisma.account.deleteMany()
+  await prisma.user.deleteMany()
 }
 
 /** Стандартные этапы воронки, как в рабочей базе. */
 export async function seedStages() {
-  const stages = ["Новая", "Переговоры", "Договор", "Выиграна", "Проиграна"]
-  for (const [index, name] of stages.entries()) {
+  const stages = [
+    { name: "Новая", kind: "OPEN" },
+    { name: "Переговоры", kind: "OPEN" },
+    { name: "Договор", kind: "OPEN" },
+    { name: "Выиграна", kind: "WON" },
+    { name: "Проиграна", kind: "LOST" },
+  ] as const
+  for (const [index, stage] of stages.entries()) {
     await prisma.pipelineStage.create({
-      data: { name, order: index, color: "#94a3b8" },
+      data: { name: stage.name, kind: stage.kind, order: index, color: "#94a3b8" },
     })
   }
   return prisma.pipelineStage.findMany({ orderBy: { order: "asc" } })

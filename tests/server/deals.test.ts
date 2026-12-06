@@ -29,6 +29,16 @@ describe("deals.create", () => {
     expect(Number(deal.value)).toBe(100000)
     expect(deal.company?.name).toBe("ООО Тест")
   })
+
+  it("сделка, созданная в успешном этапе, сразу WON с датой закрытия", async () => {
+    const caller = makeCaller("ADMIN")
+    const deal = await caller.deals.create({
+      title: "Сразу выиграна",
+      stageId: stages[3].id,
+    })
+    expect(deal.status).toBe("WON")
+    expect(deal.closedAt).not.toBeNull()
+  })
 })
 
 describe("deals.updateStatus", () => {
@@ -39,10 +49,13 @@ describe("deals.updateStatus", () => {
     const won = await caller.deals.updateStatus({ id: deal.id, status: "WON" })
     expect(won.status).toBe("WON")
     expect(won.closedAt).not.toBeNull()
+    // Доска не расходится со статусом: сделка уходит в WON-этап.
+    expect(won.stageId).toBe(stages[3].id)
 
     const reopened = await caller.deals.updateStatus({ id: deal.id, status: "OPEN" })
     expect(reopened.status).toBe("OPEN")
     expect(reopened.closedAt).toBeNull()
+    expect(reopened.stageId).toBe(stages[0].id)
   })
 })
 

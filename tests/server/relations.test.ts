@@ -88,10 +88,14 @@ describe("projects", () => {
     })
     expect(project.dealId).toBe(dealId)
 
-    // dealId уникален — второй проект по той же сделке должен упасть
+    // dealId уникален — второй проект по той же сделке даёт понятный CONFLICT,
+    // а не сырую P2002 из Prisma.
     await expect(
       admin.projects.create({ name: "Дубликат", dealId })
-    ).rejects.toBeDefined()
+    ).rejects.toMatchObject({ code: "CONFLICT" })
+    await expect(
+      admin.projects.create({ name: "Сирота", dealId: "no-such-deal" })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
   })
 
   it("update меняет статус проекта", async () => {

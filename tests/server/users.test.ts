@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
+import { verifyPassword } from "better-auth/crypto"
+import { prisma } from "@/lib/prisma"
 import { createCallerFactory, type Context } from "@/server/trpc"
 import { appRouter } from "@/server/routers/_app"
-import { makeCaller } from "../helpers"
+import { makeCaller, resetDb } from "../helpers"
+
+beforeAll(async () => {
+  await resetDb()
+})
 
 describe("users.me (источник роли для UI-гейтов)", () => {
   it("возвращает роль из контекста", async () => {
@@ -22,5 +28,119 @@ describe("users.me (источник роли для UI-гейтов)", () => {
     await expect(makeCaller("ANON").users.me()).rejects.toMatchObject({
       code: "UNAUTHORIZED",
     })
+  })
+})
+
+describe("первый запуск (V39)", () => {
+  it("на пустой базе мастер открыт", async () => {
+    const status = await makeCaller("ANON").onboarding.status()
+    expect(status).toEqual({ needsSetup: true })
+  })
+
+  it("создаёт ADMIN и закрывает мастер навсегда", async () => {
+    const created = await makeCaller("ANON").onboarding.createFirstAdmin({
+      name: "Первый Админ",
+      email: "First@Example.com",
+      password: "StrongPass123",
+    })
+    expect(created.role).toBe("ADMIN")
+    expect(created.email).toBe("first@example.com")
+
+    const status = await makeCaller("ANON").onboarding.status()
+    expect(status).toEqual({ needsSetup: false })
+
+    await expect(
+      makeCaller("ANON").onboarding.createFirstAdmin({
+        name: "Второй Админ",
+        email: "second@example.com",
+        password: "StrongPass123",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
+    expect(await prisma.user.count()).toBe(1)
+  })
+
+  it("пароль сохранён в формате better-auth и подходит для входа", async () => {
+    const account = await prisma.account.findFirstOrThrow({
+      where: { providerId: "credential" },
+    })
+    expect(account.password).toBeTruthy()
+    expect(await verifyPassword({ hash: account.password!, password: "StrongPass123" })).toBe(true)
+    expect(await verifyPassword({ hash: account.password!, password: "wrong-password" })).toBe(false)
+  })
+})
+
+describe("users: управление доступом (V39)", () => {
+  it("список и создание — только ADMIN", async () => {
+    const admin = makeCaller("ADMIN")
+    expect(await admin.users.list()).toHaveLength(1)
+
+    await expect(makeCaller("MANAGER").users.list()).rejects.toMatchObject({ code: "FORBIDDEN" })
+    await expect(makeCaller("VIEWER").users.list()).rejects.toMatchObject({ code: "FORBIDDEN" })
+    await expect(
+      makeCaller("MANAGER").users.create({
+        name: "Менеджерский",
+        email: "manager-made@example.com",
+        password: "StrongPass123",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
+  })
+
+  it("admin создаёт сотрудника с выбранной ролью, по умолчанию VIEWER", async () => {
+    const admin = makeCaller("ADMIN")
+    const viewer = await admin.users.create({
+      name: "Наблюдатель",
+      email: "viewer-made@example.com",
+      password: "StrongPass123",
+    })
+    expect(viewer.role).toBe("VIEWER")
+
+    const manager = await admin.users.create({
+      name: "Менеджер",
+      email: "manager-made@example.com",
+      password: "StrongPass123",
+      role: "MANAGER",
+    })
+    expect(manager.role).toBe("MANAGER")
+    expect(await prisma.user.count()).toBe(3)
+  })
+
+  it("дубликат email — понятный CONFLICT", async () => {
+    await expect(
+      makeCaller("ADMIN").users.create({
+        name: "Дубль",
+        email: "VIEWER-MADE@example.com",
+        password: "StrongPass123",
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" })
+  })
+
+  it("нельзя оставить систему без администратора", async () => {
+    const admin = makeCaller("ADMIN")
+    const first = await prisma.user.findFirstOrThrow({ where: { role: "ADMIN" } })
+    await expect(
+      admin.users.setRole({ id: first.id, role: "MANAGER" })
+    ).rejects.toMatchObject({ code: "CONFLICT" })
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: first.id } })).role).toBe("ADMIN")
+  })
+
+  it("роль меняется, когда администраторов больше одного", async () => {
+    const admin = makeCaller("ADMIN")
+    const second = await admin.users.create({
+      name: "Второй администратор",
+      email: "second-admin@example.com",
+      password: "StrongPass123",
+      role: "ADMIN",
+    })
+    const first = await prisma.user.findFirstOrThrow({ where: { role: "ADMIN", id: { not: second.id } } })
+
+    const demoted = await admin.users.setRole({ id: first.id, role: "MANAGER" })
+    expect(demoted.role).toBe("MANAGER")
+    expect((await admin.users.list()).filter((user) => user.role === "ADMIN")).toHaveLength(1)
+  })
+
+  it("несуществующий пользователь — NOT_FOUND", async () => {
+    await expect(
+      makeCaller("ADMIN").users.setRole({ id: "ghost", role: "VIEWER" })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
   })
 })
