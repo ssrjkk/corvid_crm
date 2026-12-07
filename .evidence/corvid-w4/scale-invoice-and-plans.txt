@@ -1,0 +1,47 @@
+Замер аллокации номера счёта и планов запросов — 07.12.2026.
+Инструмент: tests/server/scale-measure.ts, прогон:
+  CI=true npx vitest run --config .evidence/corvid-w4/vitest.scale.config.ts
+База: test.db — 10 000 сделок / 100 этапов / 50 полей / 50 000 значений + посев 10 000 счетов.
+Итог прогона: 8/8 зелёных. Строки «план:» — SQL, который реально отдал Prisma
+(запросы связей идут без LIMIT и потому без отдельного плана), строка
+«план контроль» — заведомо неиндексный запрос: он доказывает, что детектор
+полного скана различает «SCAN по индексу» и «SCAN без него».
+замер посев 100 этапов: 52 мс
+замер посев 50 полей: 16 мс
+замер посев 10000 сделок: 1227 мс
+замер посев 50000 значений полей: 6847 мс
+замер deals.getAll (страница по умолчанию): 33 мс
+замер deals.getAll (глубокая страница skip=9 950): 9 мс
+замер deals.exportCsv (10 000 строк под фильтром): 185 мс
+замер CSV: 662 КиБ
+замер pipeline.getStages (100 этапов): 95 мс
+замер customFields.getAll (50 полей): 4 мс
+замер старая форма: findMany без take: 214 мс
+замер старая форма: 10000 строк отдано
+замер посев 10000 счетов: 1536 мс
+замер нынешняя форма: findMany(select number) на 10 000: 22 мс
+замер кандидат: MAX(CAST(substr(number,5) AS INTEGER)): 3 мс
+замер аллокации: findMany отдал 10000 строк, jsMax=10000, sqlMax=10000
+замер 20 последовательных invoices.create на 10 000 счетов: 319 мс
+план: SELECT `main`.`Deal`.`id`, `main`.`Deal`.`title`, `main`.`Deal`.`tags`, `main`…
+  SCAN main.Deal USING INDEX Deal_createdAt_idx
+план: SELECT `main`.`PipelineStage`.`id`, `main`.`PipelineStage`.`name`, `main`.`Pip…
+  SEARCH main.PipelineStage USING INDEX sqlite_autoindex_PipelineStage_1 (id=?)
+план: SELECT `main`.`Company`.`id`, `main`.`Company`.`name`, `main`.`Company`.`email…
+  SEARCH main.Company USING INDEX sqlite_autoindex_Company_1 (id=?)
+план: SELECT `main`.`Contact`.`id`, `main`.`Contact`.`firstName`, `main`.`Contact`.`…
+  SEARCH main.Contact USING INDEX sqlite_autoindex_Contact_1 (id=?)
+план: SELECT `main`.`User`.`id`, `main`.`User`.`name`, `main`.`User`.`email`, `main`…
+  SEARCH main.User USING INDEX sqlite_autoindex_User_1 (id=?)
+план: SELECT `main`.`Invoice`.`id`, `main`.`Invoice`.`number`, `main`.`Invoice`.`sta…
+  SCAN main.Invoice USING INDEX Invoice_createdAt_idx
+план: SELECT `main`.`Company`.`id`, `main`.`Company`.`name`, `main`.`Company`.`email…
+  SEARCH main.Company USING INDEX sqlite_autoindex_Company_1 (id=?)
+план: SELECT `main`.`Contact`.`id`, `main`.`Contact`.`firstName`, `main`.`Contact`.`…
+  SEARCH main.Contact USING INDEX sqlite_autoindex_Contact_1 (id=?)
+план: SELECT `main`.`Deal`.`id`, `main`.`Deal`.`title`, `main`.`Deal`.`tags`, `main`…
+  SEARCH main.Deal USING INDEX sqlite_autoindex_Deal_1 (id=?)
+ Test Files  1 passed (1)
+      Tests  8 passed (8)
+   Duration  15.24s (tests 84%, import 15%, transform 1%)
+план контроль (без индекса): SCAN Deal
