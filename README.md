@@ -77,9 +77,24 @@ SQLite runs in WAL mode. Do not copy only `dev.db` while the application is runn
 npm run db:backup
 ```
 
-The script checkpoints WAL, copies the database, verifies the copy and rotates old
-snapshots. Restore by stopping the server and replacing `dev.db` with a verified
-backup.
+The script copies the database with the SQLite online backup API (it reads through the
+WAL, so no checkpoint of the running application is needed), normalizes the copy to a
+single-file `journal_mode=DELETE` database, proves it is usable (`quick_check` on the copy
+plus a table/row-count comparison against the snapshot taken in the same read transaction)
+and publishes it atomically. Two snapshots in the same second get `-002`, `-003` suffixes
+instead of overwriting each other, and rotation keeps `BACKUP_KEEP` newest copies while
+rejecting non-positive or non-numeric values before deleting anything.
+
+```bash
+npm run db:restore backups/corvid-20261207-140320.db --force
+```
+
+Restore validates the copy first (a single file without wal/shm, `quick_check` clean,
+`_prisma_migrations` present), backs up whatever currently sits at `DATABASE_URL`, and then
+replaces it — clearing the target's leftover `-wal`/`-shm` with it, because SQLite would
+otherwise merge rows that the copy does not contain back into the restored database.
+Without `--force`, and while another process holds the target, nothing is
+written.
 
 ## Stack
 

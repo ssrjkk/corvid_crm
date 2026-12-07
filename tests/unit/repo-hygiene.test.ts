@@ -91,6 +91,13 @@ const ARTEFACTS = [
   "e2e/.auth-viewer.json",
   "src/generated/prisma/client.ts",
   "backups/corvid-2026-11-30.db",
+  // Волна A: бэкап публикуется через временный файл, а тестовый прогон держит
+  // изолированную директорию — оба артефакта обязаны оставаться в дереве локально.
+  "backups/db-drift/corvid-20261207-140320.db.tmp-4242",
+  "backup-restore-drift.db-wal",
+  // Про staging-имя: `db-restore` пишет цель через `${target}.restoring-<pid>.db`,
+  // и суффикс .db нужен ровно затем, чтобы сайдкары попали под `*.db-wal`.
+  "backup-restore-drift.db.restoring-4242.db-shm",
   // #186: проба `prisma migrate status` на временной базе создала `status-probe.db`
   // в корне дерева — ни `ci.db`, ни `test.db` её не накрывали. Класс «любая .db»
   // закрывает и следующий запуск с другим именем.
