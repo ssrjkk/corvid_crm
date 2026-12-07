@@ -25,10 +25,12 @@ import { Button } from "@/components/ui/button"
 export function ConfirmDelete({
   subject,
   name,
+  question,
   detail = "Действие необратимо.",
   onConfirm,
   isPending = false,
   ariaLabel,
+  actionLabel = "Удалить",
   size = "sm",
   variant = "ghost",
   className,
@@ -36,10 +38,22 @@ export function ConfirmDelete({
 }: {
   subject: string
   name?: string
+  /**
+   * Вопрос в шапке. По умолчанию «Удалить {subject}?». Нужен для действий,
+   * которые необратимы по смыслу, но удалять ничего не перестают: отключение
+   * сотрудника требует своего вопроса, а не «Удалить сотрудника?».
+   */
+  question?: string
   detail?: string
   onConfirm: () => void
   isPending?: boolean
   ariaLabel?: string
+  /**
+   * Текст кнопки подтверждения. По умолчанию «Удалить»: для действий, которые
+   * ничего не удаляют (отключение сотрудника), прежняя кнопка обещала удаление
+   * в диалоге, который прямо говорит «записи останутся».
+   */
+  actionLabel?: string
   size?: "sm" | "default" | "icon" | "icon-sm"
   variant?: "ghost" | "outline" | "destructive" | "secondary"
   className?: string
@@ -68,7 +82,7 @@ export function ConfirmDelete({
       </AlertDialogTrigger>
       <AlertDialogContent initialFocus={cancelRef}>
         <AlertDialogHeader>
-          <AlertDialogTitle>Удалить {subject}?</AlertDialogTitle>
+          <AlertDialogTitle>{question ?? `Удалить ${subject}?`}</AlertDialogTitle>
           <AlertDialogDescription>
             {name ? `«${name}». ` : ""}
             {detail}
@@ -87,7 +101,7 @@ export function ConfirmDelete({
               />
             }
           >
-            Удалить
+            {actionLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -50,6 +50,7 @@ function makeTask(): Task {
 }
 
 const emptyPage = { items: [], total: 0, limit: 200, offset: 0 }
+const emptyDirectory = { items: [], total: 0, limit: 200 }
 let root: Root | null = null
 let host: HTMLDivElement
 
@@ -120,6 +121,7 @@ beforeEach(() => {
   toasts.success.mockClear()
   setQuery("deals.getAll", { data: emptyPage })
   setQuery("projects.getAll", { data: emptyPage })
+  setQuery("users.assignable", { data: emptyDirectory })
 })
 
 afterEach(async () => {
@@ -210,11 +212,69 @@ describe("TaskEditor: relation query safety", () => {
       dueDate: null,
       dealId: null,
       projectId: null,
+      assigneeId: null,
     })
     expect(utilsMock("tasks.getAll.invalidate")).toHaveBeenCalledTimes(1)
     expect(utilsMock("analytics.getTaskWidgets.invalidate")).toHaveBeenCalledTimes(1)
     expect(toasts.success).toHaveBeenCalledWith("Задача обновлена")
     expect(trigger().getAttribute("aria-expanded")).toBe("false")
+  })
+})
+
+describe("TaskEditor: исполнитель (волна F)", () => {
+  it("держит исполнителя из задачи, даже когда справочник его не знает", async () => {
+    // Отключённый сотрудник выпадает из `users.assignable`, но остаётся в
+    // задаче: правка соседнего поля не должна молча снимать исполнителя.
+    const task = {
+      ...makeTask(),
+      dealId: null, deal: null, projectId: null, project: null,
+      assigneeId: "user-9",
+      assignee: { id: "user-9", name: "Иван Петров" },
+    }
+    await mount(task)
+    await openEditor()
+    expect(field<HTMLButtonElement>("task-edit-assignee").textContent).toContain("Иван Петров")
+    expect(field<HTMLButtonElement>("task-edit-assignee").disabled).toBe(false)
+    await save()
+    expect(mutation("tasks.update").mutate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ assigneeId: "user-9" })
+    )
+  })
+
+  it.each([
+    ["pending", { isPending: true }],
+    ["failed", { isError: true, error: new Error("503") }],
+  ])("%s справочник исполнителей: поле закрыто и assigneeId не отправляется", async (_label, config) => {
+    const task = {
+      ...makeTask(),
+      dealId: null, deal: null, projectId: null, project: null,
+      assigneeId: "user-9",
+      assignee: { id: "user-9", name: "Иван Петров" },
+    }
+    setQuery("users.assignable", config)
+    await mount(task)
+    await openEditor()
+    expect(field<HTMLButtonElement>("task-edit-assignee").disabled).toBe(true)
+    await save()
+    const input = mutation("tasks.update").mutate.mock.calls[0][0]
+    expect(input).not.toHaveProperty("assigneeId")
+    expect(input).toMatchObject({ id: task.id, title: task.title })
+  })
+
+  it("честно говорит, что список сотрудников обрезан потолком", async () => {
+    setQuery("users.assignable", {
+      data: {
+        limit: 200,
+        total: 260,
+        items: Array.from({ length: 200 }, (_, index) => ({
+          id: `user-${index}`,
+          name: `Сотрудник ${index}`,
+        })),
+      },
+    })
+    await mount()
+    await openEditor()
+    expect(document.body.textContent).toContain("Показаны 200 из 260 активных сотрудников")
   })
 })
 

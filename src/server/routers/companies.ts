@@ -12,7 +12,7 @@ import {
   customFieldValuesSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
-import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
+import { authorSelect, buildExport, listPage, withCustomFieldColumns } from "../list-query"
 import { createdAtWindow, searchOr } from "../filters"
 import {
   exportRequestSchema,
@@ -128,7 +128,7 @@ export const companiesRouter = router({
             { deal: { companyId: input.id } },
           ],
         },
-        include: { deal: true, contact: true, user: true },
+        include: { deal: true, contact: true, user: { select: authorSelect } },
         orderBy: { createdAt: "desc" },
       })
 

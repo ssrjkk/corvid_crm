@@ -42,15 +42,25 @@ const globalBuckets = new Map<string, Bucket>()
  * TRUSTED_PROXY_IP_HEADER — opt-in: только x-real-ip или x-forwarded-for.
  * Настраивать лишь за доверенным прокси, исключив прямой доступ к приложению.
  * Прокси должен перезаписывать x-real-ip либо дописывать реальный адрес справа
- * в x-forwarded-for. Читается только выбранный заголовок, без fallback на другой.
- * Без настройки (или без корректного адреса) все запросы имеют ключ unknown.
+ * в x-forwarded-for. Без настройки (или без корректного адреса) все запросы
+ * имеют ключ unknown.
+ *
+ * Функция — единственный источник этой политики: `@/lib/auth` строит по ней же
+ * список заголовков для лимитера входа, чтобы «что считается адресом» не
+ * разъехалось между tRPC и better-auth.
  */
-export function clientKey(headers: { get(name: string): string | null }): string {
+export function trustedProxyIpHeader(): string | null {
   const header = process.env.TRUSTED_PROXY_IP_HEADER
-  if (!header) return "unknown"
+  if (!header) return null
   if (header !== "x-real-ip" && header !== "x-forwarded-for") {
     throw new Error("TRUSTED_PROXY_IP_HEADER: допустимы только x-real-ip или x-forwarded-for")
   }
+  return header
+}
+
+export function clientKey(headers: { get(name: string): string | null }): string {
+  const header = trustedProxyIpHeader()
+  if (!header) return "unknown"
 
   const value = headers.get(header)
   const address = header === "x-forwarded-for"

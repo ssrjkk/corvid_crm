@@ -82,10 +82,10 @@ tRPC-процедура не фильтрует записи по автору, 
 без CI — ожидается уже запущенный `npm run start`. Демо-аккаунты: `npm run db:seed-demo`
 сеет ОБА аккаунта идемпотентно (админ test@corvid.dev и зритель viewer@corvid.dev) — оба `Test12345!`.
 
-## Качество: 881 vitest + 85 e2e, всё зелёное
+## Качество: 956 vitest + 85 e2e, всё зелёное
 
-- **Vitest:** 82 файл / 881 тестов
-- **tRPC:** 14 роутеров / 67 процедур
+- **Vitest:** 90 файлов / 956 тестов
+- **tRPC:** 14 роутеров / 70 процедур
 - **Playwright:** 10 файлов (8 специй + 2 setup) / 85 тестов
 
 Строки выше — под гейтом `tests/unit/docs-counters.test.ts` (он же сверяет
@@ -124,9 +124,9 @@ npx playwright test --project=a11y  # те же 15 a11y-тестов + 1 setup-�
 - CSV-инъекции нейтрализуются (`'`-префикс, CWE-1236), импорт ограничен 5 МБ.
 - Без `BETTER_AUTH_SECRET` сборка падает при старте в любой среде (fail-closed), а не раздаёт forgeable-сессии: дефолтного секрета в `src/lib/auth.ts` нет (#186).
 - Удаление любых сущностей — только ADMIN: `tests/server/procedure-matrix.test.ts` обходит
-  все 67 процедур живого `appRouter._def` и требует `FORBIDDEN` для MANAGER на каждой
+  все 70 процедур живого `appRouter._def` и требует `FORBIDDEN` для MANAGER на каждой
   из 9 delete-процедур (`activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete`
-  + `pipeline.deleteStage`) и на всём 19-процедурном админ-контуре; `tests/server/access.test.ts`
+  + `pipeline.deleteStage`) и на всём 21-процедурном админ-контуре; `tests/server/access.test.ts`
   держит то же на уровне поведения (создание/редактирование доступны MANAGER).
   Security-заголовки (X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) проверяются e2e-тестом.
 
@@ -173,7 +173,7 @@ Next.js 16 (App Router, Cache Components, Partial Prerender) · React 19 · Type
 
 ## Безопасность
 
-- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`). Граница снимается с живого `appRouter._def`: `tests/server/procedure-matrix.test.ts` перебирает все 67 процедур и требует `UNAUTHORIZED` без сессии, `FORBIDDEN` для VIEWER на каждой мутации и `FORBIDDEN` для MANAGER на всех 19 админ-процедурах (9 delete-процедур — `activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete` + `pipeline.deleteStage`, плюс `customFields.create/update/reorder`, `pipeline.createStage/updateStage/reorderStages/initDefault`, `presets.applyPreset`, `users.create/setRole`); список зафиксирован поимённо, поэтому понижение процедуры в правах ломает тест. Под ролью VIEWER то же проверено e2e.
+- **Роли**: ADMIN / MANAGER / VIEWER; мутации — только MANAGER+ADMIN, удаление любой сущности — только ADMIN (серверные `adminProcedure` + UI-гейты `usePermissions`). Граница снимается с живого `appRouter._def`: `tests/server/procedure-matrix.test.ts` перебирает все 70 процедур и требует `UNAUTHORIZED` без сессии, `FORBIDDEN` для VIEWER на каждой мутации и `FORBIDDEN` для MANAGER на всех 21 админ-процедурах (9 delete-процедур — `activities/companies/contacts/customFields/deals/invoices/projects/tasks.delete` + `pipeline.deleteStage`, плюс `customFields.create/update/reorder/move`, `pipeline.createStage/updateStage/reorderStages/initDefault`, `presets.applyPreset`, `users.create/setActive/setRole`); список зафиксирован поимённо, поэтому понижение процедуры в правах ломает тест. Под ролью VIEWER то же проверено e2e.
 - **Заголовки** (e2e сверяет живой `Content-Security-Policy` с строкой `CSP_HEADER` из `next.config` равенством, а не подстрокой): `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'`. `'unsafe-inline'` в `script-src` — сознательный fallback, а не забывчивость: nonce-режим требует динамического рендера всех страниц и несовместим с Cache Components/PPR (проект статический + partial prerender), а inline-скрипты гидрации в HTML есть — замер 02.12.2026: 16 на `/dashboard` и 19 на `/`, и оба числа под той же e2e-проверкой сборки; `unsafe-eval` в production-заголовке нет, это отдельная проверка теста. Experimental `sri` ставит `integrity=sha256` не на все чанки: измерено 6 из 22 тега `<script src>` на `/dashboard` и 6 из 15 на `/`, у таблиц стилей — 0 из 1; эти же пары чисел e2e сверяет с живым замером этой же сборки — сдвинулась сборка, красным станет тест, а не документация; все чанки приходят с того же origin, который уже разрешён `script-src 'self'`, поэтому SRI здесь — усиление цепочки поставки, а не граница выполнения. Равно проверяются `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation выключены).
 - **Секрет**: в любой среде `BETTER_AUTH_SECRET` обязателен — минимум 32 символа без пробельных символов; неверное значение останавливает инициализацию модуля (fail-closed). Генерируй случайный секрет (`npx auth secret`), а не запоминаемую строку или значение из репозитория.
 - **URL и origins**: production требует явно заданный корректный абсолютный `BETTER_AUTH_URL` без учётных данных, query и fragment. Обязателен HTTPS; HTTP разрешён только для loopback (`localhost`, `127.0.0.0/8`, `[::1]`) при локальном `next start`. Только development и тесты используют `http://localhost:3000` по умолчанию. Доверенный origin фиксирован по настроенному URL и не берётся из `Host` или `x-forwarded-proto` запроса.

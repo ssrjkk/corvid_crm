@@ -428,3 +428,23 @@ describe("Task board: confirmed status changes and existing drag controls", () =
     expect(total("TODO")).toBe(51)
   })
 })
+
+describe("Task board: исполнитель на карточке (волна F)", () => {
+  it("показывает имя исполнителя рядом со сроком", async () => {
+    seed({ TODO: 1 })
+    rows = rows.map((row) => ({
+      ...row,
+      assigneeId: "u-1",
+      assignee: { id: "u-1", name: "Иван Петров" },
+    }))
+    await mount()
+    expect(host.textContent).toContain("Иван Петров")
+  })
+
+  it("не печатает пустую строку исполнителя, когда задачи не назначены", async () => {
+    seed({ TODO: 1 })
+    await mount()
+    expect(host.textContent).toContain("TODO задача 1")
+    expect(host.querySelectorAll("[aria-hidden='true'].lucide-user-round")).toHaveLength(0)
+  })
+})

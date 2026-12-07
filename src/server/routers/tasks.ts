@@ -4,7 +4,7 @@ import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { TaskStatus, Priority } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
-import { listPage, buildExport } from "../list-query"
+import { assigneeSelect, listPage, buildExport } from "../list-query"
 import { utcDayWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone, isoDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
@@ -28,6 +28,32 @@ const tasksFilterSchema = z.object({
 
 const tasksListSchema = listPageSchema.merge(tasksFilterSchema)
 const TASK_CHANGED = "Задача уже изменена. Откройте её заново и повторите правку."
+
+/**
+ * Исполнителем может быть только активный сотрудник. Отключённого `users.list`
+ * не показывает, но API принимает id напрямую, и без этой проверки задача
+ * доставалась бы человеку, который в систему уже не войдёт: её никто не
+ * закрыл бы, а счётчик открытых задач держал бы её вечно.
+ */
+async function assertAssignable(
+  tx: Prisma.TransactionClient,
+  assigneeId: string | null | undefined,
+) {
+  if (!assigneeId) return
+  const target = await tx.user.findUnique({
+    where: { id: assigneeId },
+    select: { disabledAt: true },
+  })
+  if (!target) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Исполнитель не найден — обновите страницу" })
+  }
+  if (target.disabledAt) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Исполнитель отключён администратором — выберите другого",
+    })
+  }
+}
 
 /** Выгрузка делит предикат со списком (W4): строки за фильтрами, а не экран. */
 const tasksExportSchema = tasksFilterSchema.merge(exportRequestSchema)
@@ -57,7 +83,7 @@ export const tasksRouter = router({
           include: {
             deal: true,
             project: true,
-            assignee: true,
+            assignee: { select: assigneeSelect },
           },
           orderBy: [{ status: "asc" }, { dueDate: "asc" }, { id: "asc" }],
           take: page.take,
@@ -74,7 +100,7 @@ export const tasksRouter = router({
     const [tasks, total] = await Promise.all([
       prisma.task.findMany({
         where,
-        include: { deal: true, project: true },
+        include: { deal: true, project: true, assignee: { select: assigneeSelect } },
         orderBy: [{ status: "asc" }, { dueDate: "asc" }],
         take: EXPORT_ROW_MAX,
       }),
@@ -82,7 +108,7 @@ export const tasksRouter = router({
     ])
     return buildExport({
       filename: "tasks.csv",
-      header: ["Название", "Описание", "Статус", "Приоритет", "Срок", "Сделка", "Проект", "Создана"],
+      header: ["Название", "Описание", "Статус", "Приоритет", "Срок", "Сделка", "Проект", "Исполнитель", "Создана"],
       rows: tasks.map((task) => [
         task.title,
         task.description ?? "",
@@ -91,6 +117,7 @@ export const tasksRouter = router({
         isoDateOnly(task.dueDate),
         task.deal?.title ?? "",
         task.project?.name ?? "",
+        task.assignee?.name ?? "",
         // «Создана» — экранный день зрителя, а не гринвичский: иначе колонка
         // расходится с той же датой в списке (дефект W2).
         dayKeyInZone(task.createdAt, zone),
@@ -112,11 +139,18 @@ export const tasksRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      return prisma.task.create({
-        data: {
-          ...input,
-          dueDate: input.dueDate ? new Date(input.dueDate) : null,
-        },
+      // Чтение флага и запись — одной транзакцией: между двумя отдельными
+      // обращениями админ успевает отключить сотрудника, и задача повисает на
+      // исполнителе, который в систему больше не войдёт (тот же класс гонок,
+      // что в пунктах 6 аудита).
+      return prisma.$transaction(async (tx) => {
+        await assertAssignable(tx, input.assigneeId)
+        return tx.task.create({
+          data: {
+            ...input,
+            dueDate: input.dueDate ? new Date(input.dueDate) : null,
+          },
+        })
       })
     }),
 
@@ -149,6 +183,7 @@ export const tasksRouter = router({
         if (current.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
           throw new TRPCError({ code: "CONFLICT", message: TASK_CHANGED })
         }
+        await assertAssignable(tx, rest.assigneeId)
         const now = Date.now()
         const data: Prisma.TaskUncheckedUpdateManyInput = {
           ...rest,

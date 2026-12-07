@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import { ChevronDown, ChevronUp, Pencil, Plus, Save, Trash2, X } from "lucide-react"
+import { Ban, ChevronDown, ChevronUp, Pencil, Plus, Save, Trash2, UserCheck, X } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { Button } from "@/components/ui/button"
@@ -145,7 +145,9 @@ export default function SettingsPage() {
     },
     onError: (error) => toast.error(error.message),
   })
-  const reorderFields = trpc.customFields.reorder.useMutation({
+  // Относительный сдвиг, а не `reorder` со всем списком: страница знает только
+  // первую страницу полей, и «полный порядок» с неё был бы неполным.
+  const shiftField = trpc.customFields.move.useMutation({
     onSuccess: () => invalidateFields(),
     onError: (error) => toast.error(error.message),
   })
@@ -225,13 +227,25 @@ export default function SettingsPage() {
     },
     onError: (error) => toast.error(error.message),
   })
+  const setUserActive = trpc.users.setActive.useMutation({
+    onSuccess: (user) => {
+      utils.users.list.invalidate()
+      // Отключение собственного аккаунта сервер запрещает, поэтому сюда
+      // приходит только чужая запись — но смена роли себе тоже невозможна,
+      // и никакой локальной раскладки стейта здесь не нужно.
+      toast.success(
+        user.disabledAt
+          ? `${user.email} отключён${user.sessionsRevoked ? `, сессий отозвано: ${user.sessionsRevoked}` : ""}`
+          : `${user.email} снова активен`,
+      )
+    },
+    onError: (error) => toast.error(error.message),
+  })
 
   const moveField = (index: number, direction: -1 | 1) => {
-    const next = index + direction
-    if (next < 0 || next >= fields.length) return
-    const ids = fields.map((f) => f.id)
-    ;[ids[index], ids[next]] = [ids[next], ids[index]]
-    reorderFields.mutate({ entityType: fieldEntityType, ids })
+    const field = fields[index]
+    if (!field) return
+    shiftField.mutate({ entityType: fieldEntityType, id: field.id, direction })
   }
 
   const startFieldEdit = (field: { id: string; label: string; type: string; options: unknown }) => {
@@ -437,6 +451,7 @@ export default function SettingsPage() {
                       <div className="flex flex-wrap items-center gap-2 font-medium">
                         <span className="[overflow-wrap:anywhere]">{user.name}</span>
                         {user.id === me?.id && <Badge variant="secondary">Это вы</Badge>}
+                        {user.disabledAt && <Badge variant="outline">Отключён</Badge>}
                       </div>
                       <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                         {user.email}
@@ -465,6 +480,32 @@ export default function SettingsPage() {
                           ))}
                         </SelectContent>
                       </Select>
+                      {user.disabledAt ? (
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          aria-label={`Включить «${user.name}»`}
+                          disabled={setUserActive.isPending}
+                          onClick={() => setUserActive.mutate({ id: user.id, active: true })}
+                        >
+                          <UserCheck className="h-4 w-4" />
+                        </Button>
+                      ) : (
+                        <ConfirmDelete
+                          subject="сотрудника"
+                          name={user.name}
+                          question={`Отключить «${user.name}»?`}
+                          detail="Открытая вкладка потеряет доступ сразу, вход будет отказан. Записи сотрудника в CRM останутся."
+                          onConfirm={() => setUserActive.mutate({ id: user.id, active: false })}
+                          isPending={setUserActive.isPending}
+                          size="icon"
+                          variant="outline"
+                          ariaLabel={`Отключить «${user.name}»`}
+                          actionLabel="Отключить"
+                        >
+                          <Ban className="h-4 w-4" />
+                        </ConfirmDelete>
+                      )}
                     </div>
                   </div>
                 ))
@@ -815,7 +856,7 @@ export default function SettingsPage() {
                       size="icon"
                       variant="ghost"
                       aria-label={`Переместить поле «${field.label}» выше`}
-                      disabled={index === 0 || reorderFields.isPending}
+                      disabled={index === 0 || shiftField.isPending}
                       onClick={() => moveField(index, -1)}
                     >
                       <ChevronUp className="h-4 w-4" />
@@ -824,7 +865,7 @@ export default function SettingsPage() {
                       size="icon"
                       variant="ghost"
                       aria-label={`Переместить поле «${field.label}» ниже`}
-                      disabled={index === fields.length - 1 || reorderFields.isPending}
+                      disabled={index === fields.length - 1 || shiftField.isPending}
                       onClick={() => moveField(index, 1)}
                     >
                       <ChevronDown className="h-4 w-4" />
@@ -853,6 +894,12 @@ export default function SettingsPage() {
                 )}
               </div>
             ))
+          )}
+          {fieldPage && fieldPage.total > fieldPage.items.length && (
+            <p className="text-xs text-muted-foreground">
+              Показаны {fieldPage.items.length} из {fieldPage.total} полей — остальные вне
+              первой страницы, их порядок правьте после того, как уберёте лишние поля.
+            </p>
           )}
           <p className="pt-2 text-xs text-muted-foreground">
             Поля появляются в формах и карточках выбранной сущности. Тип после создания не

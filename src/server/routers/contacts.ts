@@ -10,7 +10,7 @@ import {
   customFieldValuesSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
-import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
+import { authorSelect, buildExport, listPage, withCustomFieldColumns } from "../list-query"
 import { createdAtWindow, searchOr } from "../filters"
 import { exportRequestSchema, instantRangeSchema, listPageSchema, searchSchema } from "../validation"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
@@ -100,7 +100,7 @@ export const contactsRouter = router({
             orderBy: { createdAt: "desc" },
           },
           activities: {
-            include: { user: true, deal: true },
+            include: { user: { select: authorSelect }, deal: true },
             orderBy: { createdAt: "desc" },
           },
           // V33: кастомные поля контакта — в порядке, заданном админом.

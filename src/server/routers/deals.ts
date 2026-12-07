@@ -17,7 +17,7 @@ import {
   titleSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
-import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
+import { assigneeSelect, authorSelect, buildExport, listPage, ownerSelect, withCustomFieldColumns } from "../list-query"
 import { createdAtWindow, searchOr, valueWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dealStatusLabels, dayKeyInZone } from "@/lib/labels"
@@ -95,7 +95,7 @@ export const dealsRouter = router({
             stage: true,
             company: true,
             contact: true,
-            owner: true,
+            owner: { select: ownerSelect },
             _count: {
               select: { tasks: true, activities: true },
             },
@@ -152,18 +152,18 @@ export const dealsRouter = router({
           stage: true,
           company: true,
           contact: true,
-          owner: true,
+          owner: { select: ownerSelect },
           // Значения кастомных полей — в порядке, заданном админом.
           customFields: {
             orderBy: { field: { order: "asc" } },
             include: { field: true },
           },
           tasks: {
-            include: { assignee: true },
+            include: { assignee: { select: assigneeSelect } },
             orderBy: { createdAt: "desc" },
           },
           activities: {
-            include: { user: true, contact: true },
+            include: { user: { select: authorSelect }, contact: true },
             orderBy: { createdAt: "desc" },
           },
           project: true,

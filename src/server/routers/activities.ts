@@ -3,7 +3,7 @@ import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { ActivityType } from "@/generated/prisma/client"
 import { LIMITS, listPageSchema, optionalText, requiredText } from "../validation"
-import { listPage } from "../list-query"
+import { authorSelect, listPage } from "../list-query"
 
 export const activitiesRouter = router({
   getAll: authedProcedure.input(listPageSchema.optional()).query(async ({ input }) => {
@@ -14,7 +14,7 @@ export const activitiesRouter = router({
           include: {
             deal: true,
             contact: true,
-            user: true,
+            user: { select: authorSelect },
           },
           orderBy: { createdAt: "desc" },
           take: page.take,

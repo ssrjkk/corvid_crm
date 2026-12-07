@@ -50,6 +50,7 @@ export function TaskEditor({ task }: { task: Task }) {
   const [dueDate, setDueDate] = useState(isoDateOnly(task.dueDate))
   const [dealId, setDealId] = useState(task.dealId ?? UNLINKED)
   const [projectId, setProjectId] = useState(task.projectId ?? UNLINKED)
+  const [assigneeId, setAssigneeId] = useState(task.assigneeId ?? UNLINKED)
 
   // Ошибка списка обрабатывается, а не игнорируется: без этого упавший
   // `deals.getAll` выглядел бы как «сделок нет», а сохранение молча отвязало бы
@@ -60,8 +61,15 @@ export function TaskEditor({ task }: { task: Task }) {
   const { data: projectPage, isError: projectsFailed } = trpc.projects.getAll.useQuery(PICKER_INPUT, {
     enabled: open,
   })
+  // Справочник исполнителей отдельный и активные в нём: `users.list` показывает
+  // почты и роли (ADMIN-данные), а для назначения нужно только имя.
+  const { data: directory, isError: usersFailed } = trpc.users.assignable.useQuery(undefined, {
+    enabled: open,
+    placeholderData: undefined,
+  })
   const deals = dealPage?.items ?? []
   const projects = projectPage?.items ?? []
+  const assignees = directory?.items ?? []
 
   const updateTask = trpc.tasks.update.useMutation({
     onSuccess: () => {
@@ -87,6 +95,7 @@ export function TaskEditor({ task }: { task: Task }) {
       setDueDate(isoDateOnly(task.dueDate))
       setDealId(task.dealId ?? UNLINKED)
       setProjectId(task.projectId ?? UNLINKED)
+      setAssigneeId(task.assigneeId ?? UNLINKED)
     }
     setOpen(next)
   }
@@ -109,6 +118,9 @@ export function TaskEditor({ task }: { task: Task }) {
       ...(projectPage && !projectsFailed
         ? { projectId: projectId === UNLINKED ? null : projectId }
         : {}),
+      ...(directory && !usersFailed
+        ? { assigneeId: assigneeId === UNLINKED ? null : assigneeId }
+        : {}),
     })
   }
 
@@ -121,6 +133,13 @@ export function TaskEditor({ task }: { task: Task }) {
     [UNLINKED, "Без проекта"],
     ...(task.project ? [[task.project.id, task.project.name]] : []),
     ...projects.map((project) => [project.id, project.name]),
+  ])
+  // Отключённый сотрудник выпадает из справочника, но остаётся в задаче: без
+  // этого строка показывала бы «Не назначен» вместо реального исполнителя.
+  const assigneeItems = Object.fromEntries([
+    [UNLINKED, "Не назначен"],
+    ...(task.assignee ? [[task.assignee.id, task.assignee.name]] : []),
+    ...assignees.map((user) => [user.id, user.name]),
   ])
 
   return (
@@ -260,6 +279,38 @@ export function TaskEditor({ task }: { task: Task }) {
                 <p className="text-xs text-muted-foreground">
                   Проекты не загрузились — привязка к проекту останется как была.
                 </p>
+              )}
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="task-edit-assignee">Исполнитель</Label>
+              <Select
+                value={assigneeId}
+                onValueChange={(next: string) => setAssigneeId(next)}
+                items={assigneeItems}
+                disabled={usersFailed || !directory}
+              >
+                <SelectTrigger id="task-edit-assignee" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(assigneeItems).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {usersFailed ? (
+                <p className="text-xs text-muted-foreground">
+                  Сотрудники не загрузились — исполнитель останется как был.
+                </p>
+              ) : (
+                directory && directory.total > directory.items.length && (
+                  <p className="text-xs text-muted-foreground">
+                    Показаны {directory.items.length} из {directory.total} активных
+                    сотрудников — назначить можно только из списка выше.
+                  </p>
+                )
               )}
             </div>
           </div>

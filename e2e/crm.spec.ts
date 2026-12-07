@@ -1657,7 +1657,10 @@ test.describe("Детальные маршруты показывают данн
     const event = page.getByRole("link", { name: taskTitle })
     await expect(event).toBeVisible()
     await expect(event).toHaveAttribute("href", `/deals/${deal.id}`)
-    await expect(page.getByText(/событий в месяце: \d+/)).toBeVisible()
+    // Счётчик по каждому списку, а не один «в месяце»: число относится только к
+    // выбранной странице, и объединённая цифра выдавала себя за месяц целиком.
+    await expect(page.getByText(/Задачи за период: [1-9]\d*/)).toBeVisible()
+    await expect(page.getByText(/Проекты за период: \d+/)).toBeVisible()
 
     await page.getByRole("button", { name: "Следующий месяц" }).click()
     await expect(monthTitle).toHaveText(calendarMonthLabel(1))

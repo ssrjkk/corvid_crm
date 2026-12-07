@@ -101,6 +101,97 @@ describe("customFields: определения", () => {
   })
 })
 
+/**
+ * Пункт 3 аудита (строка «Настройки кастомных полей не отправляют неполный
+ * список как полный порядок»): `reorder` честен — неполный список отклоняется,
+ * но интерфейс настроек знает только первую страницу (`PICKER_INPUT`), поэтому
+ * на списке длиннее страницы кнопки «выше/ниже» были гарантированно биты:
+ * сервер отвечал «Список полей устарел — обновите страницу», хотя устарел не он.
+ * Относительный `move` не просит клиент знать весь список.
+ */
+describe("customFields.move: относительная перестановка", () => {
+  async function order(entityType: "DEAL" | "COMPANY") {
+    const rows = await prisma.customField.findMany({
+      where: { entityType },
+      select: { id: true, order: true },
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    })
+    return rows
+  }
+
+  it("двигает соседа, не требуя полного списка id", async () => {
+    const admin = makeCaller("ADMIN")
+    const a = (await admin.customFields.create({ entityType: "COMPANY", label: "Камера А", type: "TEXT", order: 0 })).id
+    const b = (await admin.customFields.create({ entityType: "COMPANY", label: "Камера Б", type: "TEXT", order: 1 })).id
+    const c = (await admin.customFields.create({ entityType: "COMPANY", label: "Камера В", type: "TEXT", order: 2 })).id
+
+    await admin.customFields.move({ entityType: "COMPANY", id: c, direction: -1 })
+    expect((await order("COMPANY")).map((f) => f.id)).toEqual([a, c, b])
+
+    await admin.customFields.move({ entityType: "COMPANY", id: a, direction: 1 })
+    expect((await order("COMPANY")).map((f) => f.id)).toEqual([c, a, b])
+
+    await admin.customFields.move({ entityType: "COMPANY", id: b, direction: -1 })
+    expect((await order("COMPANY")).map((f) => f.id)).toEqual([c, b, a])
+  })
+
+  it("на границе списка — ничего не делает, порядок не съезжает", async () => {
+    const admin = makeCaller("ADMIN")
+    const before = (await order("COMPANY")).map((f) => f.id)
+    await admin.customFields.move({ entityType: "COMPANY", id: before[0], direction: -1 })
+    await admin.customFields.move({ entityType: "COMPANY", id: before[before.length - 1], direction: 1 })
+    expect((await order("COMPANY")).map((f) => f.id)).toEqual(before)
+  })
+
+  it("порядок остаётся последовательностью 0..n-1 без дыр и дублей", async () => {
+    const admin = makeCaller("ADMIN")
+    await admin.customFields.move({ entityType: "COMPANY", id: (await order("COMPANY"))[0].id, direction: 1 })
+    expect((await order("COMPANY")).map((f) => f.order)).toEqual([0, 1, 2])
+  })
+
+  it("поле не переезжает через границу сущности", async () => {
+    const admin = makeCaller("ADMIN")
+    const dealBefore = (await order("DEAL")).map((f) => f.id)
+    const companyBefore = (await order("COMPANY")).map((f) => f.id)
+    // Поле компании в списке сделок не существует: отказ, а не перестановка.
+    await expect(
+      admin.customFields.move({ entityType: "DEAL", id: companyBefore[1], direction: -1 })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
+    expect((await order("DEAL")).map((f) => f.id)).toEqual(dealBefore)
+    expect((await order("COMPANY")).map((f) => f.id)).toEqual(companyBefore)
+  })
+
+  it("первая страница списка правится, а reorder на ней отказал бы", async () => {
+    const admin = makeCaller("ADMIN")
+    for (const index of [3, 4, 5]) {
+      await admin.customFields.create({ entityType: "COMPANY", label: `Камера ${index}`, type: "TEXT", order: index })
+    }
+    const page = await admin.customFields.getAll({ entityType: "COMPANY", take: 2, skip: 0 })
+    expect(page.total).toBeGreaterThan(page.items.length)
+    await expect(
+      admin.customFields.reorder({ entityType: "COMPANY", ids: page.items.map((f) => f.id) })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+
+    const second = page.items[1].id
+    await admin.customFields.move({ entityType: "COMPANY", id: second, direction: -1 })
+    expect((await order("COMPANY")).map((f) => f.order)).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
+  it("несуществующее поле — NOT_FOUND, не INTERNAL; MANAGER отказывает", async () => {
+    const admin = makeCaller("ADMIN")
+    await expect(
+      admin.customFields.move({ entityType: "COMPANY", id: "nope", direction: 1 })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
+    await expect(
+      makeCaller("MANAGER").customFields.move({ entityType: "COMPANY", id: "nope", direction: 1 })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
+    await expect(
+      // @ts-expect-error — схема принимает только ±1; тест прогоняет 0 намеренно.
+      admin.customFields.move({ entityType: "COMPANY", id: (await order("COMPANY"))[0].id, direction: 0 })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+  })
+})
+
 describe("deals.create с кастомными полями", () => {
   it("значения сохраняются и читаются в getById с определением", async () => {
     const admin = makeCaller("ADMIN")

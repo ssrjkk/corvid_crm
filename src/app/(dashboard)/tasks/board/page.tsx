@@ -27,7 +27,7 @@ import type { RouterOutputs } from "@/server/routers/_app"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { GripVertical } from "lucide-react"
+import { GripVertical, UserRound } from "lucide-react"
 import { TaskEditor } from "@/components/task-editor"
 import { formatDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
 import { usePermissions } from "@/lib/use-permissions"
@@ -78,6 +78,12 @@ function TaskCardBody({ task, editable }: { task: Task; editable: boolean }) {
           </Badge>
           {task.dueDate && (
             <span className="text-xs text-muted-foreground">до {formatDateOnly(task.dueDate)}</span>
+          )}
+          {task.assignee && (
+            <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+              <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate" title={task.assignee.name}>{task.assignee.name}</span>
+            </span>
           )}
           {editable && <TaskEditor task={task} />}
         </div>

@@ -420,6 +420,14 @@ export default function DealDetail({ dealId }: { dealId: string }) {
                               <span>до {formatDateOnly(task.dueDate)}</span>
                             </>
                           )}
+                          {task.assignee && (
+                            <>
+                              <span>·</span>
+                              <span className="min-w-0 [overflow-wrap:anywhere]">
+                                исполнитель: {task.assignee.name}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                       {canWrite && task.status !== "DONE" && task.status !== "CANCELLED" && (

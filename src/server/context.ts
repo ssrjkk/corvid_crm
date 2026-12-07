@@ -34,19 +34,23 @@ export const createContext = async (options?: Pick<FetchCreateContextFnOptions, 
 
   // Better Auth does not expose custom user columns by default, so read the
   // role from the database instead of trusting anything supplied by the client.
-  const role = session?.user
-    ? (
-        await prisma.user.findUnique({
-          where: { id: session.user.id },
-          select: { role: true },
-        })
-      )?.role ?? "VIEWER"
+  // `disabledAt` читается здесь же: отзыв сессий при отключении — основной
+  // механизм, но проверка флага в базе делает отказ независимым от того,
+  // успела ли строка сессии удалиться (и от кэша сессий на будущее).
+  const account = session?.user
+    ? await prisma.user.findUnique({
+        where: { id: session.user.id },
+        select: { role: true, disabledAt: true },
+      })
     : null
+  const disabled = account?.disabledAt != null
 
   return {
     prisma,
-    session,
-    user: session?.user ? { ...session.user, role } : null,
+    session: disabled ? null : session,
+    user: session?.user && !disabled
+      ? { ...session.user, role: account?.role ?? "VIEWER" }
+      : null,
   }
 }
 
