@@ -32,9 +32,13 @@ describe("normalizeFieldValue", () => {
     expect(() => normalizeFieldValue(number, "1,0e999")).toThrow()
   })
 
-  it("DATE: валидная строка проходит, мусор отклоняется", () => {
-    expect(normalizeFieldValue(date, "2026-11-17")).toBe("2026-11-17")
-    expect(() => normalizeFieldValue(date, "завчера")).toThrow(/Некорректная дата/)
+  it("DATE: только существующий календарный день без времени", () => {
+    for (const value of ["2026-11-17", "2024-02-29", "2026-12-31"]) {
+      expect(normalizeFieldValue(date, value)).toBe(value)
+    }
+    for (const value of ["завчера", "2026-02-31", "2025-02-29", "2026-13-01", "2026-11-17T00:00:00Z"]) {
+      expect(() => normalizeFieldValue(date, value), value).toThrow(/Некорректная дата/)
+    }
   })
 
   it("SELECT: только точный вариант из списка", () => {
@@ -81,9 +85,19 @@ describe("formatCustomValue (детальные карточки)", () => {
     expect(formatCustomValue("NUMBER", "1200")).toBe("1\u00A0200")
   })
 
-  it("DATE — formatDate; битое значение не даёт «Invalid Date»", () => {
-    expect(formatCustomValue("DATE", "2026-11-17")).toBe("17.11.2026")
-    expect(formatCustomValue("DATE", "мусор")).toBe("—")
+  it("DATE не меняет календарный день между часовыми поясами", () => {
+    const previous = process.env.TZ
+    try {
+      for (const zone of ["UTC", "Europe/Moscow", "America/Los_Angeles"]) {
+        process.env.TZ = zone
+        expect(formatCustomValue("DATE", "2026-11-17"), zone).toBe("17.11.2026")
+        expect(formatCustomValue("DATE", "2024-02-29"), zone).toBe("29.02.2024")
+        expect(formatCustomValue("DATE", "мусор")).toBe("—")
+      }
+    } finally {
+      if (previous === undefined) delete process.env.TZ
+      else process.env.TZ = previous
+    }
   })
 
   it("TEXT и SELECT — как введено", () => {

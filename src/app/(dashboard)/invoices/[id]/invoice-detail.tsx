@@ -4,6 +4,7 @@ import Link from "next/link"
 import { ArrowLeft, Printer } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
+import { usePermissions } from "@/lib/use-permissions"
 import { QueryError } from "@/components/query-error"
 import { DetailSkeleton } from "@/components/detail-skeleton"
 import { formatDate, formatDateOnly, formatMoney, invoiceStatusLabels } from "@/lib/labels"
@@ -16,11 +17,15 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
 export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   const { data: invoice, isLoading, isError, refetch } = trpc.invoices.getById.useQuery({ id: invoiceId })
+  const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
   const updateStatus = trpc.invoices.updateStatus.useMutation({
-    onSuccess: () => {
-      utils.invoices.getById.invalidate({ id: invoiceId })
-      utils.invoices.getAll.invalidate()
+    onSuccess: async () => {
+      await Promise.all([
+        utils.invoices.getById.invalidate({ id: invoiceId }),
+        utils.invoices.getAll.invalidate(),
+        utils.invoices.summary.invalidate(),
+      ])
       toast.success("Статус счёта обновлён")
     },
     onError: (error) => toast.error(error.message),
@@ -50,8 +55,17 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   }
 
   const total = invoiceTotal(invoice.items)
-  const clientName = invoice.company?.name
-    ?? (invoice.contact ? `${invoice.contact.firstName} ${invoice.contact.lastName ?? ""}`.trim() : null)
+  // NULL в снимке — тоже зафиксированное значение, не повод читать живую связь.
+  const isDraft = invoice.status === "DRAFT"
+  const clientName = isDraft
+    ? invoice.company?.name
+      ?? (invoice.contact ? `${invoice.contact.firstName} ${invoice.contact.lastName ?? ""}`.trim() : null)
+    : invoice.clientNameSnapshot
+  const clientAddress = isDraft ? invoice.company?.address : invoice.clientAddressSnapshot
+  const clientEmail = isDraft
+    ? invoice.company?.email ?? invoice.contact?.email
+    : invoice.clientEmailSnapshot
+  const canChangeStatus = canWrite && (isDraft || invoice.status === "SENT")
 
   return (
     <div className="space-y-6">
@@ -62,7 +76,7 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         <div className="min-w-0 flex-1">
           <h1 className="break-words text-2xl font-bold tracking-tight sm:text-3xl">Счёт {invoice.number}</h1>
           <p className="text-muted-foreground">
-            Выставлен: {formatDate(invoice.issueDate)}
+            {invoice.issuedAt ? `Выставлен: ${formatDate(invoice.issuedAt)}` : `Создан: ${formatDate(invoice.issueDate)}`}
             {invoice.dueDate ? ` · Оплатить до: ${formatDateOnly(invoice.dueDate)}` : ""}
           </p>
         </div>
@@ -75,23 +89,21 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         </div>
       </div>
 
-      <div className="no-print flex flex-wrap gap-2">
-        {invoice.status !== "SENT" && invoice.status !== "PAID" && (
-          <Button variant="outline" onClick={() => updateStatus.mutate({ id: invoice.id, status: "SENT" })}>
-            Выставить клиенту
-          </Button>
-        )}
-        {invoice.status !== "PAID" && (
-          <Button onClick={() => updateStatus.mutate({ id: invoice.id, status: "PAID" })}>
+      {canChangeStatus && (
+        <div className="no-print flex flex-wrap gap-2">
+          {isDraft && (
+            <Button variant="outline" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate({ id: invoice.id, status: "SENT" })}>
+              Выставить клиенту
+            </Button>
+          )}
+          <Button disabled={updateStatus.isPending} onClick={() => updateStatus.mutate({ id: invoice.id, status: "PAID" })}>
             Отметить оплаченным
           </Button>
-        )}
-        {invoice.status !== "DRAFT" && (
-          <Button variant="ghost" onClick={() => updateStatus.mutate({ id: invoice.id, status: "DRAFT" })}>
-            Вернуть в черновики
+          <Button variant="ghost" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate({ id: invoice.id, status: "CANCELLED" })}>
+            Отменить счёт
           </Button>
-        )}
-      </div>
+        </div>
+      )}
 
       <Card className="print:border-0 print:shadow-none">
         <CardHeader className="no-print">
@@ -105,19 +117,19 @@ export default function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                 {clientName ?? "Не указан"}
               </span>
             </div>
-            {invoice.company?.address && (
+            {clientAddress && (
               <div className="flex justify-between gap-4">
                 <span className="shrink-0 text-muted-foreground">Адрес</span>
                 <span className="min-w-0 text-right [overflow-wrap:anywhere]">
-                  {invoice.company.address}
+                  {clientAddress}
                 </span>
               </div>
             )}
-            {invoice.company?.email && (
+            {clientEmail && (
               <div className="flex justify-between gap-4">
                 <span className="shrink-0 text-muted-foreground">Email</span>
                 <span className="min-w-0 text-right [overflow-wrap:anywhere]">
-                  {invoice.company.email}
+                  {clientEmail}
                 </span>
               </div>
             )}

@@ -42,6 +42,7 @@ const UNLINKED = "NONE"
 export function TaskEditor({ task }: { task: Task }) {
   const utils = trpc.useUtils()
   const [open, setOpen] = useState(false)
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState(task.updatedAt)
   const [title, setTitle] = useState(task.title)
   const [description, setDescription] = useState(task.description ?? "")
   const [status, setStatus] = useState<Task["status"]>(task.status)
@@ -78,6 +79,7 @@ export function TaskEditor({ task }: { task: Task }) {
   // при открытии диалог показывал бы значения прошлого открытия.
   const onOpenChange = (next: boolean) => {
     if (next) {
+      setExpectedUpdatedAt(task.updatedAt)
       setTitle(task.title)
       setDescription(task.description ?? "")
       setStatus(task.status)
@@ -93,6 +95,7 @@ export function TaskEditor({ task }: { task: Task }) {
     event.preventDefault()
     updateTask.mutate({
       id: task.id,
+      expectedUpdatedAt,
       title,
       description: description.trim() === "" ? null : description,
       status,
@@ -100,10 +103,10 @@ export function TaskEditor({ task }: { task: Task }) {
       dueDate: dueDate === "" ? null : dueDate,
       // Поле уходит только когда список привязок реально загружен: иначе
       // «пустой» селект означает не «нет сделки», а «мы не знаем».
-      ...(deals
+      ...(dealPage && !dealsFailed
         ? { dealId: dealId === UNLINKED ? null : dealId }
         : {}),
-      ...(projects
+      ...(projectPage && !projectsFailed
         ? { projectId: projectId === UNLINKED ? null : projectId }
         : {}),
     })
@@ -111,11 +114,13 @@ export function TaskEditor({ task }: { task: Task }) {
 
   const dealItems = Object.fromEntries([
     [UNLINKED, "Без сделки"],
-    ...(deals ?? []).map((deal) => [deal.id, deal.title]),
+    ...(task.deal ? [[task.deal.id, task.deal.title]] : []),
+    ...deals.map((deal) => [deal.id, deal.title]),
   ])
   const projectItems = Object.fromEntries([
     [UNLINKED, "Без проекта"],
-    ...(projects ?? []).map((project) => [project.id, project.name]),
+    ...(task.project ? [[task.project.id, task.project.name]] : []),
+    ...projects.map((project) => [project.id, project.name]),
   ])
 
   return (
@@ -212,7 +217,7 @@ export function TaskEditor({ task }: { task: Task }) {
                   value={dealId}
                   onValueChange={(next: string) => setDealId(next)}
                   items={dealItems}
-                  disabled={dealsFailed || !deals}
+                  disabled={dealsFailed || !dealPage}
                 >
                   <SelectTrigger id="task-edit-deal" className="w-full">
                     <SelectValue />
@@ -238,7 +243,7 @@ export function TaskEditor({ task }: { task: Task }) {
                 value={projectId}
                 onValueChange={(next: string) => setProjectId(next)}
                 items={projectItems}
-                disabled={projectsFailed || !projects}
+                disabled={projectsFailed || !projectPage}
               >
                 <SelectTrigger id="task-edit-project" className="w-full">
                   <SelectValue />

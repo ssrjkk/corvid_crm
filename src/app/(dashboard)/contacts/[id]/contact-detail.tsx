@@ -346,6 +346,8 @@ function ContactEditForm({
   onDone: () => void
 }) {
   const utils = trpc.useUtils()
+  // Версия, как и черновик, фиксируется при открытии, не при фоновом refetch.
+  const [expectedUpdatedAt] = useState(() => contact.updatedAt)
   const [firstName, setFirstName] = useState(contact.firstName)
   const [lastName, setLastName] = useState(contact.lastName ?? "")
   const [email, setEmail] = useState(contact.email ?? "")
@@ -374,6 +376,7 @@ function ContactEditForm({
         event.preventDefault()
         update.mutate({
           id: contact.id,
+          expectedUpdatedAt,
           firstName,
           lastName,
           email: email || "",

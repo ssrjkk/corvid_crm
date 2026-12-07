@@ -21,8 +21,9 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { QueryError } from "@/components/query-error"
-import { dateOnlyAnchor, taskStatusLabels } from "@/lib/labels"
-import { PICKER_INPUT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
+import { dateOnlyAnchor, isoLocalDay, taskStatusLabels } from "@/lib/labels"
+import { LIST_PAGE_DEFAULT } from "@/lib/list-limits"
 
 type CalendarEvent = {
   id: string
@@ -39,10 +40,38 @@ export default function CalendarPage() {
   // The current date is only known on the client, so initialise it after mount.
   // This keeps the page prerenderable under Cache Components.
   const [currentMonth, setCurrentMonth] = useState<Date | null>(null)
-  const { data: taskPage, isLoading: tasksLoading, isError: tasksFailed, refetch: refetchTasks } = trpc.tasks.getAll.useQuery(PICKER_INPUT)
-  const { data: projectPage, isLoading: projectsLoading, isError: projectsFailed, refetch: refetchProjects } = trpc.projects.getAll.useQuery(PICKER_INPUT)
+  const [taskSkip, setTaskSkip] = useState(0)
+  const [projectSkip, setProjectSkip] = useState(0)
+  const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set())
+  const days = useMemo(() => {
+    if (!currentMonth) return []
+    return eachDayOfInterval({
+      start: startOfWeek(startOfMonth(currentMonth), { weekStartsOn: 1 }),
+      end: endOfWeek(endOfMonth(currentMonth), { weekStartsOn: 1 }),
+    })
+  }, [currentMonth])
+  // Include the neighbouring-month days shown in the grid, using local day keys
+  // for the server's date-only filters (not UTC instants).
+  const from = days.length ? isoLocalDay(days[0]) : undefined
+  const to = days.length ? isoLocalDay(days[days.length - 1]) : undefined
+  const queryOptions = { enabled: currentMonth !== null, placeholderData: undefined }
+  const { data: taskPage, isLoading: tasksLoading, isError: tasksFailed, refetch: refetchTasks } = trpc.tasks.getAll.useQuery(
+    { take: LIST_PAGE_DEFAULT, skip: taskSkip, dueFrom: from, dueTo: to },
+    queryOptions,
+  )
+  const { data: projectPage, isLoading: projectsLoading, isError: projectsFailed, refetch: refetchProjects } = trpc.projects.getAll.useQuery(
+    { take: LIST_PAGE_DEFAULT, skip: projectSkip, deadlineFrom: from, deadlineTo: to },
+    queryOptions,
+  )
   const tasks = useMemo(() => taskPage?.items ?? [], [taskPage])
   const projects = useMemo(() => projectPage?.items ?? [], [projectPage])
+
+  function changeMonth(month: Date | null) {
+    setCurrentMonth(month)
+    setTaskSkip(0)
+    setProjectSkip(0)
+    setExpandedDays(new Set())
+  }
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the calendar can only know "today" on the client; this keeps the page prerenderable
@@ -76,14 +105,6 @@ export default function CalendarPage() {
     return list.sort((a, b) => a.date.getTime() - b.date.getTime())
   }, [tasks, projects])
 
-  const days = useMemo(() => {
-    if (!currentMonth) return []
-    return eachDayOfInterval({
-      start: startOfWeek(startOfMonth(currentMonth), { weekStartsOn: 1 }),
-      end: endOfWeek(endOfMonth(currentMonth), { weekStartsOn: 1 }),
-    })
-  }, [currentMonth])
-
   const isLoading = tasksLoading || projectsLoading
   const dataFailed = tasksFailed || projectsFailed
 
@@ -94,31 +115,57 @@ export default function CalendarPage() {
   }
 
   const today = new Date()
-  const monthEvents = currentMonth ? events.filter((event) => isSameMonth(event.date, currentMonth)) : []
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Календарь</h1>
-          <p className="text-muted-foreground">
-            {dataFailed
-              ? "Задачи и дедлайны проектов"
-              : `Задачи и дедлайны проектов · событий в месяце: ${monthEvents.length}`}
-          </p>
+          <p className="text-muted-foreground">Задачи и дедлайны проектов</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="icon" aria-label="Предыдущий месяц" onClick={() => setCurrentMonth((month) => (month ? subMonths(month, 1) : month))}>
+          <Button variant="outline" size="icon" aria-label="Предыдущий месяц" onClick={() => changeMonth(currentMonth ? subMonths(currentMonth, 1) : null)}>
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <Button variant="outline" onClick={() => setCurrentMonth(new Date())}>
+          <Button variant="outline" onClick={() => changeMonth(new Date())}>
             Сегодня
           </Button>
-          <Button variant="outline" size="icon" aria-label="Следующий месяц" onClick={() => setCurrentMonth((month) => (month ? addMonths(month, 1) : month))}>
+          <Button variant="outline" size="icon" aria-label="Следующий месяц" onClick={() => changeMonth(currentMonth ? addMonths(currentMonth, 1) : null)}>
             <ChevronRight className="h-4 w-4" />
           </Button>
         </div>
       </div>
+
+      {!dataFailed && (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Период сетки: {format(days[0], "dd.MM.yyyy")}–{format(days[days.length - 1], "dd.MM.yyyy")}.
+            {" "}В сетке показаны выбранные страницы задач и проектов; числа в днях и «ещё» относятся только к этим страницам.
+          </p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">Задачи за период: <span className="font-mono tabular-nums">{taskPage?.total ?? 0}</span></p>
+              <ListPagination
+                label="задач календаря"
+                total={taskPage?.total ?? 0}
+                take={taskPage?.limit ?? LIST_PAGE_DEFAULT}
+                skip={taskPage?.offset ?? taskSkip}
+                onPage={(skip) => { setTaskSkip(skip); setExpandedDays(new Set()) }}
+              />
+            </div>
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">Проекты за период: <span className="font-mono tabular-nums">{projectPage?.total ?? 0}</span></p>
+              <ListPagination
+                label="проектов календаря"
+                total={projectPage?.total ?? 0}
+                take={projectPage?.limit ?? LIST_PAGE_DEFAULT}
+                skip={projectPage?.offset ?? projectSkip}
+                onPage={(skip) => { setProjectSkip(skip); setExpandedDays(new Set()) }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
@@ -163,13 +210,16 @@ export default function CalendarPage() {
           ) : (
             <div className="grid grid-cols-7 gap-2">
               {days.map((day) => {
+                const dayKey = isoLocalDay(day)
                 const dayEvents = events.filter((event) => isSameDay(event.date, day))
+                const expanded = expandedDays.has(dayKey)
+                const overflowId = `calendar-more-${dayKey}`
                 const isToday = isSameDay(day, today)
                 const inMonth = currentMonth ? isSameMonth(day, currentMonth) : false
 
                 return (
                   <div
-                    key={day.toISOString()}
+                    key={dayKey}
                     className={`min-h-28 rounded-lg border p-2 ${
                       inMonth ? "bg-background" : "bg-muted/40 text-muted-foreground"
                     } ${isToday ? "ring-2 ring-primary" : ""}`}
@@ -185,33 +235,30 @@ export default function CalendarPage() {
                       )}
                     </div>
                     <div className="space-y-1">
-                      {dayEvents.slice(0, 3).map((event) => (
-                        <Link
-                          key={event.id}
-                          href={event.href}
-                          className={`flex items-start gap-1 rounded px-1 py-0.5 text-[11px] leading-tight hover:bg-accent ${
-                            // --chart-4 как ТЕКСТ запрещён (см. SOFT_WAIT_BADGE в
-                            // lib/labels.ts): на бумажной ячейке замера 11px дал
-                            // 2.11:1 при норме 4.5 — axe подсветил это как
-                            // color-contrast×2 serious. Янтарь из той же пары, что
-                            // priorityToneClass(HIGH): на этой ячейке 4.70 в светлой
-                            // и 13.43 в тёмной теме, axe чист (замер — после фикса).
-                            event.kind === "task" ? "text-primary" : "text-amber-700 dark:text-amber-300"
-                          }`}
-                          title={`${event.title} · ${event.status}`}
-                        >
-                          {event.kind === "task" ? (
-                            <CheckSquare className="mt-0.5 h-2.5 w-2.5 shrink-0" />
-                          ) : (
-                            <FolderKanban className="mt-0.5 h-2.5 w-2.5 shrink-0" />
-                          )}
-                          <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{event.title}</span>
-                        </Link>
-                      ))}
+                      {dayEvents.slice(0, 3).map((event) => <CalendarEventLink key={event.id} event={event} />)}
                       {dayEvents.length > 3 && (
-                        <div className="px-1 text-[10px] text-muted-foreground">
-                          +{dayEvents.length - 3} ещё
-                        </div>
+                        <>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="px-1 text-[10px] text-muted-foreground"
+                            aria-expanded={expanded}
+                            aria-controls={overflowId}
+                            onClick={() => setExpandedDays((previous) => {
+                              const next = new Set(previous)
+                              if (next.has(dayKey)) next.delete(dayKey)
+                              else next.add(dayKey)
+                              return next
+                            })}
+                          >
+                            {expanded ? "Свернуть" : `+${dayEvents.length - 3} ещё`}
+                            <span className="sr-only"> за {format(day, "d MMMM yyyy", { locale: ru })} на выбранных страницах</span>
+                          </Button>
+                          <div id={overflowId} hidden={!expanded} className="space-y-1">
+                            {expanded && dayEvents.slice(3).map((event) => <CalendarEventLink key={event.id} event={event} />)}
+                          </div>
+                        </>
                       )}
                     </div>
                   </div>
@@ -223,5 +270,30 @@ export default function CalendarPage() {
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+function CalendarEventLink({ event }: { event: CalendarEvent }) {
+  return (
+    <Link
+      href={event.href}
+      className={`flex items-start gap-1 rounded px-1 py-0.5 text-[11px] leading-tight hover:bg-accent ${
+        // --chart-4 как ТЕКСТ запрещён (см. SOFT_WAIT_BADGE в
+        // lib/labels.ts): на бумажной ячейке замера 11px дал
+        // 2.11:1 при норме 4.5 — axe подсветил это как
+        // color-contrast×2 serious. Янтарь из той же пары, что
+        // priorityToneClass(HIGH): на этой ячейке 4.70 в светлой
+        // и 13.43 в тёмной теме, axe чист (замер — после фикса).
+        event.kind === "task" ? "text-primary" : "text-amber-700 dark:text-amber-300"
+      }`}
+      title={`${event.title} · ${event.status}`}
+    >
+      {event.kind === "task" ? (
+        <CheckSquare className="mt-0.5 h-2.5 w-2.5 shrink-0" />
+      ) : (
+        <FolderKanban className="mt-0.5 h-2.5 w-2.5 shrink-0" />
+      )}
+      <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{event.title}</span>
+    </Link>
   )
 }

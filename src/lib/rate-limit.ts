@@ -1,21 +1,11 @@
-/**
- * Фиксированное окно для грубого потока запросов — без новой зависимости.
- *
- * Зачем (план §4): `/api/webhooks/verso` не проходит через `proxy` (мэтчер
- * отсекает `/api`), его единственная защита — подпись, а проверка подписи
- * стоит HMAC по телу; `/api/trpc/*` до проверки сессии делает чтение БД в
- * `createContext`. Без потолка такой поток оплачивается ресурсами сервера.
- *
- * Ограничение, которое нельзя забывать: адрес в заголовках подписывает чужая
- * сторона, и без доверенного прокси перед приложением это просто адрес, а не
- * личность. Поэтому у анонимных точек входа есть второе, глобальное окно
- * (`WEBHOOK_GLOBAL_WINDOW`): перебирая заголовок, атакующий перекладывает себя
- * между ключами, но ёмкость процесса не множит. За лимитером по-прежнему стоят
- * подпись вебхука и `requireUser` в tRPC.
- * Карта конечна (см. `MAX_KEYS`), поэтому подделанные адреса не раздувают
- * память процесса.
- */
+import { isIP } from "node:net"
 
+/**
+ * Фиксированные окна до HMAC вебхука и чтения сессии tRPC.
+ * Это локальный бюджет процесса, не аутентификация и не общий лимит реплик.
+ * Заголовки адреса не доверены без явной настройки прокси. Глобальные окна
+ * хранятся отдельно: перебор ключей не вытесняет бюджет всего процесса.
+ */
 export type RateWindow = { limit: number; windowMs: number }
 
 export type RateVerdict = {
@@ -24,85 +14,81 @@ export type RateVerdict = {
   retryAfterMs: number
 }
 
+type Bucket = { count: number; resetAt: number }
+
 /** Потолок числа адресов в памяти: дальше старые окна вытесняются. */
 export const MAX_KEYS = 2000
 
-/**
- * Окна. Вебхук: легитимный verso отправляет один POST на отправку формы,
- * 30/мин — запас на пакетную доставку и ретраи.
- *
- * tRPC — потолок для потока, а не бюджет интерфейса; число взято из замера
- * живого обхода (`.evidence/corvid-w5/measure-trpc.json`, авторизованная
- * сессия, 13 разделов подряд): 14 HTTP-запросов и 35 процедур за 14,1 с,
- * то есть ~60 запросов/мин при листании без пауз. На раздел приходится 1–2
- * запроса, потому что batch-линк собирает процедуры в один URL — процедуры
- * считаются внутри запроса и лимитом не различаются. 1200/мин = двадцаткратный
- * запас поверх самого жадного человеческого темпа, поэтому окно отсекает
- * именно поток, а не работу.
- */
+/** Вебхук: 30 доставок/мин на ключ и 200/мин на весь процесс. */
 export const WEBHOOK_WINDOW: RateWindow = { limit: 30, windowMs: 60_000 }
-export const TRPC_WINDOW: RateWindow = { limit: 1200, windowMs: 60_000 }
+export const WEBHOOK_GLOBAL_WINDOW: RateWindow = { limit: 200, windowMs: 60_000 }
 
 /**
- * Второй потолок для вебхука — на всё приложение, независимо от адреса.
- * Пер-айпишное окно обходится заголовком (замер: 34 запроса с перебранным
- * `x-forwarded-for` не получили ни одного 429); это нельзя обойти без того,
- * чтобы просто слать меньше. 200/мин при легитимном трафике verso — один
- * POST на отправку формы с одного адреса, то есть десятикратный запас.
+ * tRPC: 1200 процедур/мин на ключ, 6000/мин на процесс. Каждая процедура
+ * batch-запроса расходует бюджет (минимум 1 на запрос), а не весь batch за 1.
+ * Для сравнения: обход 13 разделов — 35 процедур за 14,1 с
+ * (`.evidence/corvid-w5/measure-trpc.json`); обычные UI-batch не отключены.
  */
-export const WEBHOOK_GLOBAL_WINDOW: RateWindow = { limit: 200, windowMs: 60_000 }
+export const TRPC_WINDOW: RateWindow = { limit: 1200, windowMs: 60_000 }
+export const TRPC_GLOBAL_WINDOW: RateWindow = { limit: 6000, windowMs: 60_000 }
 
 export const RATE_LIMIT_MESSAGE = "Слишком много запросов. Подождите немного"
 
-const buckets = new Map<string, { count: number; resetAt: number }>()
+const buckets = new Map<string, Bucket>()
+// Только два фиксированных scope + ключ "*" попадают сюда, не клиентские ключи.
+const globalBuckets = new Map<string, Bucket>()
 
 /**
- * Ключ клиента по адресу. Принимает `Headers`, а не `Request`: в tRPC-контексте
- * заголовки достаются из `next/headers`, где объекта Request нет.
- *
- * Из цепочки берётся ПОСЛЕДНИЙ непустой элемент, а не первый. Первый пишет сам
- * клиент, наш прокси только дописывает справа — на замере (34 POST на вебхук)
- * фиксированный адрес давал 4×429, а перебор `x-forwarded-for` не давал ни
- * одного отказа. Правый прыжок добавлен ближайшим к нам прокси, и перебрать его
- * бесплатно нельзя.
- *
- * `x-real-ip` приоритетнее цепочки: nginx выставляет его одиночным
- * `proxy_set_header X-Real-IP $remote_addr`, то есть значение не набор прыжков,
- * которое кто-то подписал.
- *
- * Оговорка, которую нельзя забыть: если приложения касается напрямую (прокси
- * нет), клиент пишет оба заголовка что угодно, и адрес как ключ бесполезен —
- * тогда потолок держит только глобальное окно (`GLOBAL_WINDOWS`).
+ * TRUSTED_PROXY_IP_HEADER — opt-in: только x-real-ip или x-forwarded-for.
+ * Настраивать лишь за доверенным прокси, исключив прямой доступ к приложению.
+ * Прокси должен перезаписывать x-real-ip либо дописывать реальный адрес справа
+ * в x-forwarded-for. Читается только выбранный заголовок, без fallback на другой.
+ * Без настройки (или без корректного адреса) все запросы имеют ключ unknown.
  */
 export function clientKey(headers: { get(name: string): string | null }): string {
-  const real = headers.get("x-real-ip")?.trim()
-  if (real) return real
-
-  const fwd = headers.get("x-forwarded-for")
-  if (fwd) {
-    const hops = fwd.split(",").map((hop) => hop.trim()).filter(Boolean)
-    const last = hops[hops.length - 1]
-    if (last) return last
+  const header = process.env.TRUSTED_PROXY_IP_HEADER
+  if (!header) return "unknown"
+  if (header !== "x-real-ip" && header !== "x-forwarded-for") {
+    throw new Error("TRUSTED_PROXY_IP_HEADER: допустимы только x-real-ip или x-forwarded-for")
   }
-  return "unknown"
+
+  const value = headers.get(header)
+  const address = header === "x-forwarded-for"
+    ? value?.split(",").map((hop) => hop.trim()).filter(Boolean).pop()
+    : value?.trim()
+  return address && isIP(address) ? address : "unknown"
 }
 
-export function consume(scope: string, key: string, window: RateWindow, now = Date.now()): RateVerdict {
-  const id = `${scope}|${key}`
-  const hit = buckets.get(id)
-
-  if (!hit || now >= hit.resetAt) {
-    evictIfNeeded(now)
-    buckets.set(id, { count: 1, resetAt: now + window.windowMs })
-    return { allowed: true, remaining: Math.max(0, window.limit - 1), retryAfterMs: 0 }
+/** cost — число процедур tRPC; вебхук по-прежнему расходует одну единицу. */
+export function consume(
+  scope: string,
+  key: string,
+  window: RateWindow,
+  now = Date.now(),
+  cost = 1,
+): RateVerdict {
+  if (!Number.isSafeInteger(cost) || cost < 1) {
+    throw new RangeError("Стоимость запроса должна быть положительным целым числом")
   }
 
-  hit.count += 1
-  const retryAfterMs = Math.max(0, hit.resetAt - now)
+  const id = `${scope}|${key}`
+  const isGlobal = key === "*" && (scope === "trpc:global" || scope === "webhook-verso:global")
+  const store = isGlobal ? globalBuckets : buckets
+  let hit = store.get(id)
+
+  if (!hit || now >= hit.resetAt) {
+    if (!isGlobal) evictIfNeeded(now)
+    hit = { count: 0, resetAt: now + window.windowMs }
+    store.set(id, hit)
+  }
+
+  // Отказы тоже расходуют окно. Насыщение счётчика исключает его переполнение.
+  hit.count = Math.min(window.limit + 1, hit.count + cost)
+  const allowed = hit.count <= window.limit
   return {
-    allowed: hit.count <= window.limit,
+    allowed,
     remaining: Math.max(0, window.limit - hit.count),
-    retryAfterMs,
+    retryAfterMs: allowed ? 0 : Math.max(0, hit.resetAt - now),
   }
 }
 
@@ -111,8 +97,7 @@ function evictIfNeeded(now: number) {
   for (const [id, bucket] of buckets) {
     if (now >= bucket.resetAt) buckets.delete(id)
   }
-  // Мусора нет, а места всё равно нет: вытесняем самое старое окно. Map
-  // хранит порядок вставки, поэтому первый ключ — старейший незакрытый.
+  // Map хранит порядок вставки. Глобальные окна в этой карте не живут.
   while (buckets.size >= MAX_KEYS) {
     const oldest = buckets.keys().next()
     if (oldest.done) break
@@ -122,9 +107,10 @@ function evictIfNeeded(now: number) {
 
 export function resetRateLimits(): void {
   buckets.clear()
+  globalBuckets.clear()
 }
 
-/** Для тестов и диагностики: сколько адресов сейчас живёт в памяти. */
+/** Для тестов и диагностики: сколько клиентских ключей сейчас живёт в памяти. */
 export function trackedKeyCount(): number {
   return buckets.size
 }

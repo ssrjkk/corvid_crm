@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import Link from "next/link"
 import {
   DndContext,
@@ -31,10 +31,18 @@ import { GripVertical } from "lucide-react"
 import { TaskEditor } from "@/components/task-editor"
 import { formatDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
 import { usePermissions } from "@/lib/use-permissions"
-import { PICKER_INPUT } from "@/lib/list-limits"
+import { LIST_PAGE_DEFAULT } from "@/lib/list-limits"
+import { ListPagination } from "@/components/list-pagination"
 
-type Task = RouterOutputs["tasks"]["getAll"]["items"][number]
+type TaskPage = RouterOutputs["tasks"]["getAll"]
+type Task = TaskPage["items"][number]
 type TaskStatus = Task["status"]
+
+function useTaskPage(status: TaskStatus) {
+  const [skip, setSkip] = useState(0)
+  const query = trpc.tasks.getAll.useQuery({ status, take: LIST_PAGE_DEFAULT, skip })
+  return { ...query, onPage: setSkip }
+}
 
 // Заголовки колонок — из `taskStatusLabels`, а не переписаны рядом: доска звала
 // отменённую задачу «Отменено», хотя бейдж той же задачи на этом же экране —
@@ -132,13 +140,16 @@ function SortableTaskCard({ task, disabled }: { task: Task; disabled: boolean })
 
 function TaskColumn({
   column,
-  tasks,
+  page,
+  onPage,
   disabled,
 }: {
   column: (typeof columns)[number]
-  tasks: Task[]
+  page: TaskPage
+  onPage: (skip: number) => void
   disabled: boolean
 }) {
+  const { items: tasks, total, limit, offset } = page
   const { setNodeRef, isOver } = useDroppable({ id: column.id, disabled })
   return (
     <div className="w-72 flex-shrink-0">
@@ -147,7 +158,7 @@ function TaskColumn({
           <CardTitle className="flex items-center gap-2 text-sm font-medium">
             <span className={`h-2.5 w-2.5 rounded-full ${column.accent}`} />
             {column.title}
-            <span className="ml-auto text-muted-foreground">{tasks.length}</span>
+            <span className="ml-auto text-muted-foreground">{total}</span>
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -161,6 +172,13 @@ function TaskColumn({
               <p className="pt-6 text-center text-xs text-muted-foreground">Перетащите задачу сюда</p>
             )}
           </div>
+          <ListPagination
+            label={`задач «${column.title}»`}
+            total={total}
+            take={limit}
+            skip={offset}
+            onPage={onPage}
+          />
         </CardContent>
       </Card>
     </div>
@@ -170,31 +188,36 @@ function TaskColumn({
 export default function TasksBoardPage() {
   const { canWrite } = usePermissions()
   const utils = trpc.useUtils()
-  // Доска берёт полную страницу задач (W4). Ключ запроса — один объект на
-  // всю волну оптимистичного обновления: `setData(undefined, …)` писал бы в
-  // кэш другого ключа, и перетаскивание «откатывалось» бы при ре-фетче.
-  const { data: taskPage, isLoading, isError, refetch } = trpc.tasks.getAll.useQuery(PICKER_INPUT)
-  const tasks = taskPage?.items
+  // У каждой колонки свой ключ и страница; загруженные карточки нужны только
+  // для dnd, а счётчики берутся из total, не из ограниченного окна items.
+  const taskPages = {
+    TODO: useTaskPage("TODO"),
+    IN_PROGRESS: useTaskPage("IN_PROGRESS"),
+    REVIEW: useTaskPage("REVIEW"),
+    DONE: useTaskPage("DONE"),
+    CANCELLED: useTaskPage("CANCELLED"),
+  }
+  const pages = Object.values(taskPages)
+  const tasks = pages.flatMap((page) => page.data?.items ?? [])
+  const dragPending = useRef(false)
 
   const updateStatus = trpc.tasks.updateStatus.useMutation({
-    onMutate: async ({ id, status }) => {
-      await utils.tasks.getAll.cancel(PICKER_INPUT)
-      const previous = utils.tasks.getAll.getData(PICKER_INPUT)
-      utils.tasks.getAll.setData(PICKER_INPUT, (old) =>
-        old ? { ...old, items: old.items.map((task) => (task.id === id ? { ...task, status } : task)) } : old
-      )
-      return { previous }
-    },
-    onError: (error, _variables, context) => {
-      if (context?.previous) {
-        utils.tasks.getAll.setData(PICKER_INPUT, context.previous)
-      }
-      toast.error(error.message)
-    },
+    onError: (error) => toast.error(error.message),
     onSuccess: () => toast.success("Статус задачи обновлён"),
-    onSettled: () => {
-      utils.tasks.getAll.invalidate()
-      utils.analytics.getTaskWidgets.invalidate()
+    // Не переносим карточку в чужой ключ кэша: сервер пересчитает обе колонки
+    // и их границы. isPending остаётся true до завершения инвалидации.
+    onSettled: async () => {
+      try {
+        await Promise.all([
+          utils.tasks.getAll.invalidate(),
+          utils.analytics.getTaskWidgets.invalidate(),
+          utils.analytics.getSummary.invalidate(),
+          utils.deals.getById.invalidate(),
+          utils.projects.getById.invalidate(),
+        ])
+      } finally {
+        dragPending.current = false
+      }
     },
   })
 
@@ -245,14 +268,15 @@ export default function TasksBoardPage() {
   }
 
   const handleDragStart = (event: DragStartEvent) => {
+    if (!canWrite || updateStatus.isPending || dragPending.current) return
     setActiveId(String(event.active.id))
   }
 
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveId(null)
-    if (!canWrite) return
+    if (!canWrite || updateStatus.isPending || dragPending.current) return
     const { active, over } = event
-    if (!over || !tasks) return
+    if (!over) return
 
     const taskId = String(active.id)
     const overId = String(over.id)
@@ -262,27 +286,29 @@ export default function TasksBoardPage() {
     const task = tasks.find((item) => item.id === taskId)
 
     if (!targetStatus || !task || task.status === targetStatus) return
+    // Защита и до ближайшего React-render: два drop-события не отправят две мутации.
+    dragPending.current = true
     updateStatus.mutate({ id: taskId, status: targetStatus })
   }
 
-  if (isLoading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка задач…</div>
-  }
-
-  if (isError) {
+  if (pages.some((page) => page.isError)) {
     return (
       <div className="space-y-6">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Доска задач</h1>
           <p className="text-muted-foreground">Задачи не получены — это сбой запроса, а не пустая доска.</p>
         </div>
-        <QueryError subject="задачи" onRetry={refetch} />
+        <QueryError subject="задачи" onRetry={() => Promise.all(pages.map((page) => page.refetch()))} />
       </div>
     )
   }
 
-  const activeTask = tasks?.find((task) => task.id === activeId)
-  const openTasks = tasks?.filter((task) => task.status !== "DONE" && task.status !== "CANCELLED") ?? []
+  if (pages.some((page) => page.isLoading || !page.data)) {
+    return <div className="py-10 text-center text-sm text-muted-foreground">Загрузка задач…</div>
+  }
+
+  const activeTask = tasks.find((task) => task.id === activeId)
+  const openTotal = taskPages.TODO.data!.total + taskPages.IN_PROGRESS.data!.total + taskPages.REVIEW.data!.total
 
   return (
     <div className="space-y-6">
@@ -290,7 +316,7 @@ export default function TasksBoardPage() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Доска задач</h1>
           <p className="text-muted-foreground">
-            Kanban по статусам · открытых задач: {openTasks.length}
+            Kanban по статусам · открытых задач: {openTotal}
           </p>
         </div>
         <Button nativeButton={false} variant="outline" render={<Link href="/tasks" />}>
@@ -301,12 +327,16 @@ export default function TasksBoardPage() {
       <p className="text-xs text-muted-foreground min-[1800px]:hidden">
         Прокрутите доску вбок, чтобы увидеть все колонки.
       </p>
+      {updateStatus.isPending && (
+        <p role="status" className="text-xs text-muted-foreground">Сохранение статуса…</p>
+      )}
 
       <DndContext
         sensors={sensors}
         accessibility={{ screenReaderInstructions, announcements }}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
+        onDragCancel={() => setActiveId(null)}
       >
         <div
           className="flex gap-4 overflow-x-auto pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -314,14 +344,18 @@ export default function TasksBoardPage() {
           role="region"
           aria-label="Колонки доски задач"
         >
-          {columns.map((column) => (
-            <TaskColumn
-              key={column.id}
-              column={column}
-              tasks={tasks?.filter((task) => task.status === column.id) ?? []}
-              disabled={!canWrite}
-            />
-          ))}
+          {columns.map((column) => {
+            const page = taskPages[column.id]
+            return page.data ? (
+              <TaskColumn
+                key={column.id}
+                column={column}
+                page={page.data}
+                onPage={page.onPage}
+                disabled={!canWrite || updateStatus.isPending}
+              />
+            ) : null
+          })}
         </div>
         <DragOverlay>
           {activeTask ? (

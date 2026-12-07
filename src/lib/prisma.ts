@@ -1,13 +1,18 @@
 import Database from "better-sqlite3"
 import { PrismaClient } from "@/generated/prisma/client"
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3"
+import { acquireDatabaseLease } from "../../scripts/db-access-lock.mjs"
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
+  databaseLease: Database.Database | undefined
 }
 
 const rawUrl = process.env.DATABASE_URL || "file:./dev.db"
 const dbFile = rawUrl.replace(/^file:/, "").trim()
+
+// SQLite releases this shared lease on process exit, including crashes.
+globalForPrisma.databaseLease ??= acquireDatabaseLease(dbFile)
 
 /**
  * WAL — персистентное свойство файла БД: достаточно выставить один раз,

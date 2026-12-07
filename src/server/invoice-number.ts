@@ -1,23 +1,27 @@
 /**
- * Генерация номера счёта, устойчивая к гонке и к удалению (V26/V39).
+ * Формат номера счёта и разбор legacy-номеров.
  *
- * Номер — максимальный существующий суффикс + 1, а НЕ count + 1: после
- * удаления INV-0002 при существующем INV-0003 count давал INV-0003 и
- * гарантированный UNIQUE-конфликт. Два одновременных create всё ещё могут
- * прочитать одинаковый максимум → P2002 → ретрай с пересчётом (SQLite
- * сериализует запись).
+ * Порядок выдаёт постоянный счётчик `InvoiceSequence` (см. invoices.create):
+ * максимум существующих номеров подтягивается в ту же транзакцию только как
+ * пол для строк, вставленных мимо счётчика (демо, прямые правки БД). Сам по
+ * себе максимум не защищает от повторной выдачи удалённого номера.
  */
 
-/** Разбирает номер вида INV-0042. Нестандартный номер не участвует в максимуме. */
+/**
+ * Разбирает номер вида INV-0042; всё остальное — 0. Строгость без `trim`
+ * совпадает с SQL-предикатом в invoices.create (`SUBSTR ... NOT GLOB
+ * '*[^0-9]*'`): расхождение означало бы «агрегат быстрее, но про другую
+ * семантику», а именно равенство двух максимумов проверяет scale-тест.
+ */
 export function parseInvoiceSequence(number: string): number {
-  const match = /^INV-(\d+)$/.exec(number.trim())
+  const match = /^INV-([0-9]+)$/.exec(number)
   if (!match) return 0
   const parsed = Number.parseInt(match[1], 10)
   return Number.isSafeInteger(parsed) ? parsed : 0
 }
 
 /** Форматирует порядковый номер: 1 → INV-0001, 10000 → INV-10000. */
-export function formatInvoiceNumber(sequence: number): string {
+export function formatInvoiceNumber(sequence: number | bigint): string {
   return `INV-${String(sequence).padStart(4, "0")}`
 }
 
@@ -32,26 +36,4 @@ export function isUniqueViolation(error: unknown): boolean {
     "code" in error &&
     (error as { code?: unknown }).code === "P2002"
   )
-}
-
-/**
- * Создаёт счёт с ретраем на гонке номера. `nextNumber` вызывается ЗАНОВО
- * на каждой попытке (пересчитывает максимум); `create` получает готовый номер.
- * Не-уникальные ошибки пробрасываются сразу, исчерпание попыток — последняя.
- */
-export async function createInvoiceWithNumber<T>(
-  attempts: number,
-  nextNumber: () => Promise<string>,
-  create: (number: string) => Promise<T>,
-): Promise<T> {
-  let lastError: unknown
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      return await create(await nextNumber())
-    } catch (error) {
-      lastError = error
-      if (!isUniqueViolation(error)) throw error
-    }
-  }
-  throw lastError
 }

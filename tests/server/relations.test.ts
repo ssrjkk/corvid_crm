@@ -35,7 +35,7 @@ describe("companies", () => {
   it("update меняет поля", async () => {
     const admin = makeCaller("ADMIN")
     const company = await admin.companies.create({ name: "Старое имя" })
-    const updated = await admin.companies.update({ id: company.id, name: "Новое имя" })
+    const updated = await admin.companies.update({ id: company.id, expectedUpdatedAt: company.updatedAt, name: "Новое имя" })
     expect(updated.name).toBe("Новое имя")
   })
 

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { TRPCError } from "@trpc/server"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { TaskStatus, Priority } from "@/generated/prisma/client"
@@ -26,6 +27,7 @@ const tasksFilterSchema = z.object({
 })
 
 const tasksListSchema = listPageSchema.merge(tasksFilterSchema)
+const TASK_CHANGED = "Задача уже изменена. Откройте её заново и повторите правку."
 
 /** Выгрузка делит предикат со списком (W4): строки за фильтрами, а не экран. */
 const tasksExportSchema = tasksFilterSchema.merge(exportRequestSchema)
@@ -57,7 +59,7 @@ export const tasksRouter = router({
             project: true,
             assignee: true,
           },
-          orderBy: [{ status: "asc" }, { dueDate: "asc" }],
+          orderBy: [{ status: "asc" }, { dueDate: "asc" }, { id: "asc" }],
           take: page.take,
           skip: page.skip,
         }),
@@ -122,6 +124,7 @@ export const tasksRouter = router({
     .input(
       z.object({
         id: z.string(),
+        expectedUpdatedAt: z.date(),
         title: titleSchema.optional(),
         // Nullable, а не просто optional: optional не умеет «очистить поле», и
         // описание, набранное однажды, осталось бы в задаче навсегда.
@@ -137,30 +140,63 @@ export const tasksRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { id, dueDate, status, ...rest } = input
-      const data: Prisma.TaskUncheckedUpdateInput = { ...rest }
-      if (dueDate !== undefined) {
-        data.dueDate = dueDate ? new Date(dueDate) : null
-      }
-      if (status !== undefined) {
-        data.status = status
-        data.completedAt = status === TaskStatus.DONE ? new Date() : null
-      }
-      return prisma.task.update({
-        where: { id },
-        data,
+      const { id, expectedUpdatedAt, dueDate, status, ...rest } = input
+      return prisma.$transaction(async (tx) => {
+        const current = await tx.task.findUnique({ where: { id } })
+        if (!current) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Задача не найдена" })
+        }
+        if (current.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+          throw new TRPCError({ code: "CONFLICT", message: TASK_CHANGED })
+        }
+        const now = Date.now()
+        const data: Prisma.TaskUncheckedUpdateManyInput = {
+          ...rest,
+          updatedAt: new Date(Math.max(now, current.updatedAt.getTime() + 1)),
+        }
+        if (dueDate !== undefined) {
+          data.dueDate = dueDate ? new Date(dueDate) : null
+        }
+        if (status !== undefined) {
+          data.status = status
+          data.completedAt = status === TaskStatus.DONE
+            ? current.status === TaskStatus.DONE ? current.completedAt : new Date(now)
+            : null
+        }
+        const updated = await tx.task.updateMany({
+          where: { id, updatedAt: expectedUpdatedAt },
+          data,
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: TASK_CHANGED })
+        }
+        return tx.task.findUniqueOrThrow({ where: { id } })
       })
     }),
 
   updateStatus: authedProcedure
     .input(z.object({ id: z.string(), status: z.nativeEnum(TaskStatus) }))
     .mutation(async ({ input }) => {
-      return prisma.task.update({
-        where: { id: input.id },
-        data: {
-          status: input.status,
-          completedAt: input.status === TaskStatus.DONE ? new Date() : null,
-        },
+      return prisma.$transaction(async (tx) => {
+        const current = await tx.task.findUnique({ where: { id: input.id } })
+        if (!current) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Задача не найдена" })
+        }
+        const now = Date.now()
+        const updated = await tx.task.updateMany({
+          where: { id: input.id, updatedAt: current.updatedAt },
+          data: {
+            status: input.status,
+            completedAt: input.status === TaskStatus.DONE
+              ? current.status === TaskStatus.DONE ? current.completedAt : new Date(now)
+              : null,
+            updatedAt: new Date(Math.max(now, current.updatedAt.getTime() + 1)),
+          },
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: TASK_CHANGED })
+        }
+        return tx.task.findUniqueOrThrow({ where: { id: input.id } })
       })
     }),
 

@@ -93,12 +93,8 @@ describe("backupFileName", () => {
     // Разрядность суффикса стабильна: -002 < -003 < -010, иначе ротация начала бы
     // удалять свежие копии внутри одной секунды.
     expect(names.slice(1).sort()).toEqual([names[1], names[2], names[3]])
-    // Граница свойства: «.» лексикографически больше «-», поэтому базовое имя
-    // секунды стоит ПОСЛЕ своих ординалов. Внутри одной секунды порядок копий для
-    // ротации не важен (они соответствуют одному моменту времени), а вот порядок
-    // между разными секундами — строгий, см. проверку выше.
-    expect([...names].sort()).toEqual([names[1], names[2], names[3], names[0]])
-    expect(selectBackupsToDelete(names, 2)).toEqual([names[2], names[1]])
+    expect(selectBackupsToDelete(names, 2)).toEqual([names[1], names[0]])
+    expect(selectBackupsToDelete(names, 1)).toEqual([names[2], names[1], names[0]])
     // Чужие файлы ротация не трогает: ни временный, ни «не копия».
     expect(BACKUP_NAME_RE.test("corvid-20261114-090503.db.tmp-4242")).toBe(false)
     expect(BACKUP_NAME_RE.test("не-бэкап.txt")).toBe(false)

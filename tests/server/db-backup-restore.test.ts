@@ -1,33 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { createBackup, selectBackupsToDelete } from "../../scripts/db-backup.mjs"
+import { restoreBackup } from "../../scripts/db-restore.mjs"
+import { acquireDatabaseLease } from "../../scripts/db-access-lock.mjs"
+import { pathToFileURL } from "node:url"
 import { execSync, spawnSync } from "node:child_process"
 import Database from "better-sqlite3"
 import fs from "node:fs"
 import path from "node:path"
-
-/**
- * Волна A: «резервная копия» обязана содержать всё закоммиченное, а
- * восстановление — ставить это на место. Прежняя форма скрипта
- * (`wal_checkpoint(TRUNCATE)` + `copyFileSync`) теряла закоммиченные
- * транзакции при живом читателе, но завершалась нулевым кодом: читатель держит
- * старый снимок, checkpoint возвращает busy и оставляет кадры в wal, а
- * копирование основного файла выглядит успехом. 07.12.2026 та же форма на
- * временной базе: 3 закоммиченные компании в источнике → 1 в копии, exit 0,
- * `quick_check` = ok; в нынешнем виде та же мутация читается как «в Company: 1
- * строк вместо 3 — бэкап НЕ создан».
- *
- * Проверки гоняют НАСТОЯЩИЙ скрипт отдельным процессом (тот же вход, что у
- * оператора: `DATABASE_URL`, `BACKUP_DIR`, `BACKUP_KEEP`) и на НАСТОЯЩЕЙ схеме:
- * база поднята `prisma migrate deploy`, строки — реальные Company. Отдельный
- * файл БД, а не test.db: живой читатель и подмена файла на месте иначе задели
- * бы соседние файлы прогона (`fileParallelism: false`, таблицы общие).
- *
- * Мутационная матрица волны A (по одной строке боевого скрипта за прогон,
- * 07.12.2026): возврат к `copyFileSync` (M1) красит 6 проверок, перезапись имени
- * в одну секунду (M2) — 3, слабый разбор `BACKUP_KEEP` (M3) — 4, отсутствие
- * `journal_mode = DELETE` (M4) — 3, согласие (M5), предвосстановительная копия
- * (M7) и проверка журнала миграций (M8) — по 1; чистка сайдкаров цели (M6)
- * краснеет только здесь, на осиротевшем wal.
- */
 
 const ROOT = process.cwd()
 const DB_PATH = path.join(ROOT, "backup-restore-drift.db")
@@ -113,6 +92,9 @@ afterAll(() => {
   fs.rmSync(DB_PATH, { force: true })
   for (const suffix of ["-wal", "-shm", "-journal"]) fs.rmSync(DB_PATH + suffix, { force: true })
   fs.rmSync(BACKUP_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  for (const file of [DB_PATH + ".access.db", BACKUP_DIR + ".rotation.access.db"]) {
+    for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(file + suffix, { force: true })
+  }
 })
 
 describe("db:backup — полнота копии (волна A)", () => {
@@ -203,7 +185,11 @@ describe("db:backup — отказ на испорченном входе", () =
       env: { ...process.env, DATABASE_URL: `file:${broken}`, BACKUP_DIR },
     })
     const out = `${run.stdout ?? ""}${run.stderr ?? ""}`
-    fs.rmSync(broken)
+    // Скрипт успевает взять лизинг на `<путь>.access.db` — убирать и его,
+    // иначе каждая проверка оставляет в корне лишний файл.
+    for (const suffix of ["", "-wal", "-shm", "-journal", ".access.db", ".access.db-wal", ".access.db-shm"]) {
+      fs.rmSync(broken + suffix, { force: true })
+    }
     expect(run.status ?? -1, "битая база прошла как успех").not.toBe(0)
     expect(out, `нет человекочитаемой ошибки: ${out}`).toMatch(/не читается|не является базой/)
     expect(out, "скрипт упал необработанным exception").not.toMatch(/SqliteError|node:internal/)
@@ -403,5 +389,175 @@ describe("db:restore — возврат из проверенной копии (
     expect(run.status, "restore принял чужую базу").not.toBe(0)
     expect(run.out).toMatch(/_prisma_migrations/)
     expect(fs.readFileSync(DB_PATH).equals(bytesBefore), "чужой вход изменил цель").toBe(true)
+  })
+})
+
+describe("сохранность при коллизиях и отказах", () => {
+  async function fixture(run: (source: string, directory: string) => Promise<void>) {
+    const directory = fs.mkdtempSync(path.join(BACKUP_DIR, "isolated-"))
+    const source = path.join(directory, "source.db")
+    fs.copyFileSync(DB_PATH, source)
+    try {
+      await run(source, directory)
+    } finally {
+      vi.restoreAllMocks()
+      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  }
+
+  it("ротация одной секунды оставляет последний снимок с новыми данными", async () => {
+    await fixture(async (source, directory) => {
+      const now = new Date(2026, 11, 7, 12, 0, 0)
+      const options = { dbPath: source, backupDir: directory, now }
+      const first = await createBackup(options)
+      const writer = new Database(source)
+      insertCompany(writer, "drift-newest-same-second")
+      writer.close()
+      const second = await createBackup(options)
+      const names = [path.basename(first.target), path.basename(second.target)]
+      for (const name of selectBackupsToDelete(names, 1)) fs.unlinkSync(path.join(directory, name))
+      expect(fs.existsSync(second.target)).toBe(true)
+      expect(companies(second.target)).toContain("drift-newest-same-second")
+      const third = await createBackup(options)
+      expect(path.basename(third.target)).toMatch(/-003\.db$/)
+    })
+  })
+
+  it("параллельные вызовы в одном процессе публикуют разные полные копии", async () => {
+    await fixture(async (source, directory) => {
+      const options = { dbPath: source, backupDir: directory, now: new Date(2026, 11, 7, 12) }
+      const results = await Promise.all([createBackup(options), createBackup(options)])
+      expect(new Set(results.map((r) => r.target)).size).toBe(2)
+      for (const result of results) expect(companies(result.target)).toEqual(companies(source))
+      expect(fs.readdirSync(directory).filter((name) => name.includes(".tmp-"))).toEqual([])
+    })
+  })
+
+  it("коллизия между выбором имени и публикацией не перезаписывает чужую копию", async () => {
+    await fixture(async (source, directory) => {
+      const now = new Date(2026, 11, 7, 12)
+      const destination = path.join(directory, "corvid-20261207-120000.db")
+      const backupUrl = pathToFileURL(path.join(ROOT, "scripts/db-backup.mjs")).href
+      const code = `
+        import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+        const original = fs.readdirSync;
+        let injected = false;
+        fs.readdirSync = (...args) => {
+          const names = original(...args);
+          if (!injected && String(args[0]) === ${JSON.stringify(directory)}) {
+            injected = true;
+            fs.copyFileSync(${JSON.stringify(source)}, ${JSON.stringify(destination)});
+          }
+          return names;
+        };
+        syncBuiltinESMExports();
+        const { createBackup } = await import(${JSON.stringify(backupUrl)});
+        console.log(JSON.stringify(await createBackup({dbPath:${JSON.stringify(source)},backupDir:${JSON.stringify(directory)},now:new Date(${JSON.stringify(now.toISOString())})})));
+      `
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" })
+      expect(result.status, result.stderr).toBe(0)
+      const published = JSON.parse(result.stdout)
+      expect(published.target).not.toBe(destination)
+      expect(fs.readdirSync(directory).filter((name) => /^corvid-.*\.db$/.test(name))).toHaveLength(2)
+      expect(fs.readFileSync(destination)).toEqual(fs.readFileSync(source))
+    })
+  })
+
+  it("ошибка проверки копии не оставляет временных файлов", async () => {
+    await fixture(async (source, directory) => {
+      const original = Database.prototype.pragma
+      vi.spyOn(Database.prototype, "pragma").mockImplementation(function (this: Database.Database, ...args) {
+        if (args[0] === "journal_mode = DELETE") throw new Error("verification fault")
+        return original.apply(this, args)
+      })
+      await expect(createBackup({ dbPath: source, backupDir: directory })).rejects.toThrow("verification fault")
+      expect(fs.readdirSync(directory).filter((name) => name.includes(".tmp-"))).toEqual([])
+    })
+  })
+
+  it("чужой Prisma-файл с одноимённым журналом миграций отклоняется", async () => {
+    await fixture(async (source, directory) => {
+      const foreign = path.join(directory, "foreign.db")
+      const db = new Database(foreign)
+      db.exec("CREATE TABLE _prisma_migrations (migration_name TEXT, finished_at TEXT, rolled_back_at TEXT)")
+      db.exec("INSERT INTO _prisma_migrations VALUES ('unrelated_init', '2026-01-01', NULL)")
+      db.close()
+      const before = fs.readFileSync(source)
+      await expect(restoreBackup({ backup: foreign, target: source, backupDir: directory, force: true })).rejects.toThrow(/Corvid|миграци/)
+      expect(fs.readFileSync(source)).toEqual(before)
+    })
+  })
+
+  it("ошибка атомарной замены сохраняет исходную цель", async () => {
+    await fixture(async (source, directory) => {
+      const { target: backup } = await createBackup({ dbPath: source, backupDir: directory })
+      const writer = new Database(source)
+      insertCompany(writer, "drift-before-failed-restore")
+      writer.close()
+      const before = fs.readFileSync(source)
+      const restoreUrl = pathToFileURL(path.join(ROOT, "scripts/db-restore.mjs")).href
+      const code = `
+        import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+        const rename = fs.renameSync;
+        fs.renameSync = (from, to) => {
+          if (String(from).includes('.restoring-')) throw new Error('rename fault');
+          return rename(from, to);
+        };
+        syncBuiltinESMExports();
+        const { restoreBackup } = await import(${JSON.stringify(restoreUrl)});
+        await restoreBackup(${JSON.stringify({ backup, target: source, backupDir: directory, force: true })});
+      `
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" })
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain("rename fault")
+      expect(fs.existsSync(source), "исходная цель удалена до rename").toBe(true)
+      expect(fs.readFileSync(source)).toEqual(before)
+      expect(fs.readdirSync(directory).filter((name) => name.includes(".restoring-"))).toEqual([])
+    })
+  })
+
+  it("отказ проверки после подмены откатывает прежнее состояние", async () => {
+    await fixture(async (source, directory) => {
+      const { target: backup } = await createBackup({ dbPath: source, backupDir: directory })
+      const writer = new Database(source)
+      insertCompany(writer, "drift-rollback-sentinel")
+      writer.close()
+      const expected = companies(source)
+      const restoreUrl = pathToFileURL(path.join(ROOT, "scripts/db-restore.mjs")).href
+      const code = `
+        import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+        const rename = fs.renameSync;
+        fs.renameSync = (from, to) => {
+          rename(from, to);
+          if (String(from).includes('.restoring-') && String(from).endsWith('snapshot.db')) fs.writeFileSync(to, 'corrupt');
+        };
+        syncBuiltinESMExports();
+        const { restoreBackup } = await import(${JSON.stringify(restoreUrl)});
+        await restoreBackup(${JSON.stringify({ backup, target: source, backupDir: directory, force: true })});
+      `
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" })
+      expect(result.status).not.toBe(0)
+      expect(companies(source)).toEqual(expected)
+    })
+  })
+
+  it("приложение удерживает запрет восстановления на всё время жизни соединения", async () => {
+    await fixture(async (source, directory) => {
+      const { target: backup } = await createBackup({ dbPath: source, backupDir: directory })
+      const lease = acquireDatabaseLease(source)
+      try {
+        await expect(restoreBackup({ backup, target: source, backupDir: directory, force: true })).rejects.toThrow(/используется|остановите/)
+        expect(() => acquireDatabaseLease(source, true)).toThrow(/используется/)
+      } finally {
+        lease.close()
+      }
+      const exclusive = acquireDatabaseLease(source, true)
+      try {
+        expect(() => acquireDatabaseLease(source)).toThrow(/восстановление/)
+      } finally {
+        exclusive.close()
+      }
+      await expect(restoreBackup({ backup, target: source, backupDir: directory, force: true })).resolves.toMatchObject({ target: source })
+    })
   })
 })

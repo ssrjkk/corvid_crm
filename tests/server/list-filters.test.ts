@@ -289,6 +289,33 @@ describe("выгрузка = список, а не экран", () => {
     }
   })
 
+  it("поиск находит старую запись за первой страницей по каждому типу", async () => {
+    const old = new Date("2000-01-01T00:00:00Z")
+    const company = await prisma.company.create({ data: { name: "Архивный маяк", createdAt: old } })
+    const contact = await prisma.contact.create({ data: { firstName: "Сергей", lastName: "Архивныймаяк", createdAt: old } })
+    const deal = await prisma.deal.create({ data: { title: "Архивная редкая сделка", createdAt: old, companyId: company.id } })
+    const invoice = await prisma.invoice.create({ data: { number: "INV-ARCHIVE-RARE", createdAt: old, companyId: company.id } })
+    await prisma.company.createMany({ data: Array.from({ length: 201 }, (_, i) => ({ name: `Недавняя компания ${i}` })) })
+    await prisma.contact.createMany({ data: Array.from({ length: 201 }, (_, i) => ({ firstName: `Контакт ${i}` })) })
+    await prisma.deal.createMany({ data: Array.from({ length: 201 }, (_, i) => ({ title: `Недавняя сделка ${i}` })) })
+    await prisma.invoice.createMany({ data: Array.from({ length: 201 }, (_, i) => ({ number: `SEARCH-NEW-${i}` })) })
+    const cases = [
+      ["companies", "Архивный маяк", company.id],
+      ["contacts", "Сергей Архивныймаяк", contact.id],
+      ["deals", "Архивная редкая", deal.id],
+      ["invoices", "INV-ARCHIVE-RARE", invoice.id],
+    ] as const
+    for (const [kind, search, id] of cases) {
+      const first = await caller[kind].getAll({ take: 200 })
+      expect(first.items.some((item) => item.id === id), kind).toBe(false)
+      const found = await caller[kind].getAll({ search, take: 20 })
+      expect(found.items.map((item) => item.id), kind).toEqual([id])
+      expect(found.total).toBe(1)
+    }
+    expect((await caller.deals.getAll({ search: company.name, take: 20 })).items.map((item) => item.id)).toEqual([deal.id])
+    expect((await caller.invoices.getAll({ search: company.name, take: 20 })).items.map((item) => item.id)).toEqual([invoice.id])
+  })
+
   it("VIEWER получает выгрузку, ANON — нет", async () => {
     const viewer = makeCaller("VIEWER")
     expect((await viewer.companies.exportCsv()).rowCount).toBeGreaterThanOrEqual(0)

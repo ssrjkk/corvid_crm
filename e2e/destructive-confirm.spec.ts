@@ -205,7 +205,7 @@ async function sweepInvoices(page: Page, baseline: string[]) {
     await deleteViaConfirm(
       page,
       page.getByLabel(`Удалить ${number}`),
-      /Удалить счёт\?/,
+      /Удалить черновик счёта\?/,
       page.getByText(number, { exact: true }),
     )
   }
@@ -296,12 +296,12 @@ test.describe("Разрушительные действия требуют по
     const row = () => page.getByText(number, { exact: true })
     const trigger = page.getByLabel(`Удалить ${number}`)
     try {
-      await openConfirm(page, trigger, /Удалить счёт\?/, row())
+      await openConfirm(page, trigger, /Удалить черновик счёта\?/, row())
       await expect(alertDialog(page)).toContainText(number)
       await expect(alertDialog(page)).toContainText("Позиции счёта будут удалены")
       await cancelByButton(page, row())
 
-      await openConfirm(page, trigger, /Удалить счёт\?/, row())
+      await openConfirm(page, trigger, /Удалить черновик счёта\?/, row())
       await acceptConfirm(page, row())
     } finally {
       await sweepInvoices(page, baseline)

@@ -1,100 +1,81 @@
 import Database from "better-sqlite3"
-import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs"
-import { resolve } from "node:path"
+import { closeSync, constants, copyFileSync, createReadStream, existsSync, mkdtempSync, openSync, readSync, renameSync, rmSync, statSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { BACKUP_DIR, DB_PATH, createBackup, snapshotCounts } from "./db-backup.mjs"
-
-/**
- * Восстановление базы из копии `npm run db:backup` (волна A).
- *
- * Порядок жёсткий: сначала доказывается пригодность копии (один файл без wal/shm,
- * `quick_check` = ok, журнал миграций на месте), затем согласие на перезапись,
- * исключительный захват цели и предвосстановительная копия того, что на ней
- * стоит. Ошибка на любом шаге оставляет цель нетронутой.
- *
- * Цель чистится вместе с сайдкарами (`-wal`, `-shm`, `-journal`): орфанный wal от
- * ранее удалённой базы SQLite домешивает в восстановленный файл строки, которых в
- * копии нет. Замер 07.12.2026: при удалении только основного файла в цели появлялась
- * строка `m6-ghost`, которой в копии не было; проверено уже после подмены.
- *
- * Использование: node scripts/db-restore.mjs backups/corvid-YYYYMMDD-HHmmss.db --force
- * Переменные: DATABASE_URL (как у prisma), BACKUP_DIR ("backups").
- */
+import { BACKUP_DIR, DB_PATH, createBackup, diffSnapshot, snapshotCounts } from "./db-backup.mjs"
+import { acquireDatabaseLease } from "./db-access-lock.mjs"
 
 class RestoreError extends Error {}
-
 const USAGE = "использование: node scripts/db-restore.mjs <путь-к-копии.db> --force"
 const SIDECARS = ["-wal", "-shm", "-journal"]
+const INITIAL_MIGRATION = "20261104022050_init_crm_schema"
+const REQUIRED_TABLES = ["User", "Session", "Account", "Verification", "Company", "Contact", "PipelineStage", "Deal", "Project", "Task", "Activity"]
 
-/** Разбор аргументов: копия ровно одна, согласие — только явный флаг. */
 export function parseRestoreArgs(argv) {
   const flags = argv.filter((a) => a.startsWith("-"))
   const positional = argv.filter((a) => !a.startsWith("-"))
-  const unknown = flags.filter((f) => f !== "--force")
-  if (positional.length !== 1 || unknown.length > 0) {
+  if (positional.length !== 1 || flags.some((f) => f !== "--force")) {
     throw new RestoreError(`${USAGE}\nполучено: ${JSON.stringify(argv)}`)
   }
   return { backup: positional[0], force: flags.includes("--force") }
 }
 
-/** Снимок копии: состав и число строк. Одновременно — проверка пригодности. */
-function readSnapshot(path, { requireMigrations = true } = {}) {
+function readSnapshot(path) {
   const side = SIDECARS.filter((suffix) => existsSync(path + suffix))
-  if (side.length > 0) {
-    throw new RestoreError(
-      `Копия не самодостаточна: рядом с ${path} лежат ${side.join(", ")}. ` +
-        "Резервная копия Corvid — один файл; сделайте `npm run db:backup` заново.",
-    )
+  if (side.length) throw new RestoreError(`Копия не самодостаточна: рядом с ${path} лежат ${side.join(", ")}`)
+  const bytes = Buffer.alloc(20)
+  const fd = openSync(path, "r")
+  try {
+    readSync(fd, bytes, 0, bytes.length, 0)
+  } finally {
+    closeSync(fd)
+  }
+  if (bytes[18] === 2 || bytes[19] === 2) {
+    throw new RestoreError("Копия в режиме WAL — сделайте однофайловую копию через db:backup")
   }
   let db
   try {
     db = new Database(path, { readonly: true, fileMustExist: true })
-  } catch (error) {
-    throw unreadable(path, error)
-  }
-  try {
     const integrity = db.pragma("quick_check", { simple: true })
-    if (integrity !== "ok") {
-      throw new RestoreError(`Копия не прошла quick_check («${integrity}») — восстановление НЕ начато`)
-    }
+    if (integrity !== "ok") throw new RestoreError(`Копия не прошла quick_check: ${integrity}`)
+    if (db.pragma("foreign_key_check").length) throw new RestoreError("В копии нарушены внешние ключи")
     const tables = snapshotCounts(db)
-    if (requireMigrations && !tables.some((t) => t.table === "_prisma_migrations")) {
-      throw new RestoreError(
-        `В ${path} нет журнала миграций (_prisma_migrations) — это не база Corvid, восстановление НЕ начато`,
-      )
+    if (!tables.some((table) => table.table === "_prisma_migrations")) {
+      throw new RestoreError("В копии нет журнала миграций _prisma_migrations — это не база Corvid")
     }
-    return { tables, rows: tables.reduce((sum, t) => sum + t.rows, 0) }
+    const initial = db.prepare(
+      "SELECT 1 FROM _prisma_migrations WHERE migration_name = ? AND finished_at IS NOT NULL AND rolled_back_at IS NULL",
+    ).get(INITIAL_MIGRATION)
+    if (!initial || REQUIRED_TABLES.some((name) => !tables.some((table) => table.table === name))) {
+      throw new RestoreError("Копия не содержит исходную схему и миграцию Corvid")
+    }
+    return { tables, rows: tables.reduce((sum, table) => sum + table.rows, 0) }
   } catch (error) {
-    throw error instanceof RestoreError ? error : unreadable(path, error)
+    if (error instanceof RestoreError) throw error
+    throw new RestoreError(/not a database/i.test(error.message)
+      ? `${path} не является базой SQLite`
+      : `${path} не читается: ${error.message}`)
   } finally {
-    db.close()
+    db?.close()
   }
 }
 
-function unreadable(path, error) {
-  return /not a database|file is not a database/i.test(error.message)
-    ? new RestoreError(`${path} не является базой SQLite — восстановление НЕ начато`)
-    : new RestoreError(`${path} не читается: ${error.message} — восстановление НЕ начато`)
+async function fileHash(path) {
+  const hash = createHash("sha256")
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest("hex")
 }
 
-/** Цель не должна быть занята приложением: перезапись живого файла рассинхронизирует wal. */
 function assertTargetFree(target) {
-  let db
+  const db = new Database(target, { timeout: 0, fileMustExist: true })
   try {
-    db = new Database(target, { timeout: 0 })
-  } catch (error) {
-    throw new RestoreError(
-      `Цель ${target} не открыта для проверки (${error.message}) — остановите приложение и повторите`,
-    )
-  }
-  try {
-    db.exec("BEGIN IMMEDIATE")
+    // Switching out of WAL also refuses readers that do not participate in the application lease.
+    db.pragma("journal_mode = DELETE")
+    db.exec("BEGIN EXCLUSIVE")
     db.exec("ROLLBACK")
   } catch (error) {
-    throw new RestoreError(
-      `Цель ${target} занята другим процессом (обычно — запущенное приложение): ${error.message}. ` +
-        "Остановите сервер и повторите.",
-    )
+    throw new RestoreError(`Цель занята — остановите приложение и повторите: ${error.message}`)
   } finally {
     db.close()
   }
@@ -102,90 +83,68 @@ function assertTargetFree(target) {
 
 export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACKUP_DIR, force = false }) {
   if (!existsSync(backup)) throw new RestoreError(`Копия не найдена: ${backup}`)
-  if (resolve(backup) === resolve(target)) {
-    throw new RestoreError("Копия и цель — один и тот же файл: нечего восстанавливать")
-  }
+  const existing = existsSync(target)
+  const sameFile = existing && statSync(backup).dev === statSync(target).dev && statSync(backup).ino === statSync(target).ino
+  if (resolve(backup) === resolve(target) || sameFile) throw new RestoreError("Копия и цель — один и тот же файл")
   const snapshot = readSnapshot(backup)
+  if (existing && !force) throw new RestoreError(`${target} уже существует — для перезаписи нужен --force`)
 
-  if (existsSync(target)) {
-    if (!force) {
-      throw new RestoreError(
-        `${target} уже существует и будет перезаписан. ` +
-          "Повторите с --force, если именно это и нужно.",
-      )
-    }
-    assertTargetFree(target)
-  }
-
-  // Сначала обратный ход: то, что стоит на месте, уходит в backups/ до любых изменений.
-  const safety = existsSync(target)
-    ? (await createBackup({ dbPath: target, backupDir })).target
-    : null
-
-  // Имя с .db обязательно: сайдкары SQLite тогда называются `…-wal`/`…-shm`
-  // и попадают под уже существующие правила .gitignore (`*.db-wal`).
-  const staging = `${target}.restoring-${process.pid}.db`
+  const lease = acquireDatabaseLease(target, true)
+  let stagingDir
+  let safety
+  let replaced = false
   try {
-    copyFileSync(backup, staging)
-    // Однофайловый режим до подмены: чтение wal-mode копии создаёт рядом
-    // -shm/-wal, которые осиротели бы после rename и домешались в цель.
-    let staged
-    try {
-      staged = new Database(staging)
-      staged.pragma("journal_mode = DELETE")
-    } catch (error) {
-      throw unreadable(staging, error)
-    } finally {
-      staged?.close()
-    }
-    readSnapshot(staging)
-    for (const suffix of ["", ...SIDECARS]) rmSync(target + suffix, { force: true })
+    if (existing) assertTargetFree(target)
+    stagingDir = mkdtempSync(join(dirname(target), ".restoring-"))
+    const staging = join(stagingDir, "snapshot.db")
+    copyFileSync(backup, staging, constants.COPYFILE_EXCL)
+    const staged = readSnapshot(staging)
+    const problems = diffSnapshot(snapshot.tables, staged.tables)
+    if (problems.length) throw new RestoreError(`Промежуточная копия отличается: ${problems.join("; ")}`)
+    const hash = await fileHash(staging)
+    safety = existing ? (await createBackup({ dbPath: target, backupDir, lease })).target : null
+    for (const suffix of SIDECARS) rmSync(target + suffix, { force: true })
     renameSync(staging, target)
+    replaced = true
+    const restored = readSnapshot(target)
+    if (diffSnapshot(snapshot.tables, restored.tables).length ||
+        await fileHash(target) !== hash) {
+      throw new RestoreError("Восстановленная база отличается от проверенной копии")
+    }
+    return { target, safety, tables: restored.tables.length, rows: restored.rows }
   } catch (error) {
-    for (const suffix of ["", ...SIDECARS]) rmSync(staging + suffix, { force: true })
-    throw new RestoreError(
-      `Восстановление сорвалось: ${error.message}. ` +
-        (safety ? `Прежнее состояние забэкаплено: ${safety}` : "Цель не изменялась"),
-    )
+    if (replaced && safety) {
+      try {
+        const rollback = join(stagingDir, "rollback.db")
+        copyFileSync(safety, rollback, constants.COPYFILE_EXCL)
+        for (const suffix of SIDECARS) rmSync(target + suffix, { force: true })
+        renameSync(rollback, target)
+      } catch (rollbackError) {
+        throw new RestoreError(`Сбой восстановления и отката: ${error.message}; ${rollbackError.message}. Копия прежнего состояния: ${safety}`)
+      }
+    }
+    if (replaced && !safety) {
+      for (const suffix of ["", ...SIDECARS]) rmSync(target + suffix, { force: true })
+    }
+    throw new RestoreError(`Восстановление не выполнено: ${error.message}` + (safety ? `; прежнее состояние: ${safety}` : ""))
+  } finally {
+    try {
+      if (stagingDir) rmSync(stagingDir, { recursive: true, force: true })
+    } finally {
+      lease.close()
+    }
   }
-
-  const restored = readSnapshot(target)
-  if (restored.rows !== snapshot.rows || restored.tables.length !== snapshot.tables.length) {
-    throw new RestoreError(
-      `Восстановленная база отличается от копии: ${restored.rows} строк против ${snapshot.rows}. ` +
-        (safety ? `Прежнее состояние забэкаплено: ${safety}` : ""),
-    )
-  }
-  return { target, safety, tables: restored.tables.length, rows: restored.rows }
 }
 
 async function main() {
-  let args
-  try {
-    args = parseRestoreArgs(process.argv.slice(2))
-  } catch (error) {
-    console.error(error.message)
-    process.exit(1)
-    return
-  }
+  const args = parseRestoreArgs(process.argv.slice(2))
   const result = await restoreBackup(args)
-  console.log(
-    `Восстановлено: ${result.target} из ${args.backup} ` +
-      `(${result.tables} таблиц, ${result.rows} строк)` +
-      (result.safety ? `; прежнее состояние: ${result.safety}` : ""),
-  )
+  console.log(`Восстановлено: ${result.target} из ${args.backup} (${result.tables} таблиц, ${result.rows} строк)` +
+    (result.safety ? `; прежнее состояние: ${result.safety}` : ""))
   console.log("Дальше: npx prisma migrate status, затем запуск приложения")
 }
-
-// Запуск только при прямом вызове (vitest импортирует модуль ради чистых функций).
-const isMain =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-if (isMain) {
-  main().catch((error) => {
-    console.error(
-      error instanceof RestoreError ? error.message : `Восстановление не выполнено: ${error.message}`,
-    )
-    process.exit(1)
-  })
-}
+const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+if (isMain) main().catch((error) => {
+  console.error(error.message)
+  process.exitCode = 1
+})

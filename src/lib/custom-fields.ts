@@ -1,6 +1,6 @@
 import { CustomFieldType } from "@/generated/prisma/client"
 import type { CustomEntityType } from "@/generated/prisma/client"
-import { formatDate } from "@/lib/labels"
+import { formatDateOnly } from "@/lib/labels"
 
 /**
  * V32 «Универсальность»: метки типов и отображение значений кастомных полей.
@@ -26,7 +26,7 @@ export function fieldOptions(options: unknown): string[] {
   return options.filter((o): o is string => typeof o === "string")
 }
 
-/** Значение поля для карточки/деталки: число — ru-формат, дата — formatDate. */
+/** DATE хранит календарный день, а не момент времени. */
 export function formatCustomValue(type: CustomFieldType, raw: string) {
   switch (type) {
     case "NUMBER": {
@@ -35,7 +35,7 @@ export function formatCustomValue(type: CustomFieldType, raw: string) {
       return parsed.toLocaleString("ru-RU", { maximumFractionDigits: 10 })
     }
     case "DATE":
-      return formatDate(raw)
+      return formatDateOnly(raw)
     case "TEXT":
     case "SELECT":
       return raw

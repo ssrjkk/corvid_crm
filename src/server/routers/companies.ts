@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { TRPCError } from "@trpc/server"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import {
@@ -148,10 +149,8 @@ export const companiesRouter = router({
     )
     .mutation(async ({ input }) => {
       const { fields, ...data } = input
-      const rows = fields
-        ? await resolveFieldValues(CustomEntityType.COMPANY, fields)
-        : []
       return prisma.$transaction(async (tx) => {
+        const rows = fields ? await resolveFieldValues(CustomEntityType.COMPANY, fields, tx) : []
         const company = await tx.company.create({ data })
         if (rows.length > 0) {
           await tx.companyFieldValue.createMany({
@@ -166,6 +165,7 @@ export const companiesRouter = router({
     .input(
       z.object({
         id: z.string(),
+        expectedUpdatedAt: z.date(),
         name: requiredText("название компании").optional(),
         email: emailSchema,
         phone: phoneSchema,
@@ -177,12 +177,24 @@ export const companiesRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { id, fields, ...data } = input
-      const rows = fields
-        ? await resolveFieldValues(CustomEntityType.COMPANY, fields)
-        : null
+      const { id, expectedUpdatedAt, fields, ...data } = input
       return prisma.$transaction(async (tx) => {
-        const company = await tx.company.update({ where: { id }, data })
+        const current = await tx.company.findUnique({ where: { id } })
+        if (!current) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Компания не найдена — обновите страницу" })
+        }
+        const changed = "Компания уже изменена. Откройте её заново и повторите правку."
+        if (current.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+          throw new TRPCError({ code: "CONFLICT", message: changed })
+        }
+        const rows = fields ? await resolveFieldValues(CustomEntityType.COMPANY, fields, tx) : null
+        const updated = await tx.company.updateMany({
+          where: { id, updatedAt: expectedUpdatedAt },
+          data: { ...data, updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)) },
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: changed })
+        }
         if (rows) {
           await tx.companyFieldValue.deleteMany({ where: { companyId: id } })
           if (rows.length > 0) {
@@ -191,7 +203,7 @@ export const companiesRouter = router({
             })
           }
         }
-        return company
+        return tx.company.findUniqueOrThrow({ where: { id } })
       })
     }),
 

@@ -596,6 +596,8 @@ function DealEditForm({
   onDone: () => void
 }) {
   const utils = trpc.useUtils()
+  // Версия, как и черновик, фиксируется при открытии, не при фоновом refetch.
+  const [expectedUpdatedAt] = useState(() => deal.updatedAt)
   const [title, setTitle] = useState(deal.title)
   const [description, setDescription] = useState(deal.description ?? "")
   const [value, setValue] = useState(deal.value != null ? String(deal.value) : "")
@@ -626,6 +628,7 @@ function DealEditForm({
         event.preventDefault()
         update.mutate({
           id: deal.id,
+          expectedUpdatedAt,
           title,
           description,
           value: value === "" ? undefined : Number(value),

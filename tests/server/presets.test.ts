@@ -114,6 +114,22 @@ describe("presets.applyPreset: отраслевые шаблоны", () => {
     expect(addresses[0].type).toBe("TEXT")
   })
 
+  it.each(["зАяВкА", "  ЗАЯВКА  "])("Cyrillic stage %s is skipped by the manual normalized-name rule", async (name) => {
+    const existing = await prisma.pipelineStage.create({
+      data: { name, color: "#111111", order: 7, kind: "LOST" },
+    })
+    const admin = makeCaller()
+    await expect(admin.pipeline.createStage({ name: "Заявка" })).rejects.toMatchObject({ code: "CONFLICT" })
+    const result = await admin.presets.applyPreset({ presetId: "agency" })
+    expect(result).toMatchObject({ stagesCreated: 5, stagesSkipped: 1 })
+    expect(await prisma.pipelineStage.findUnique({ where: { id: existing.id } })).toEqual(existing)
+    const stages = await prisma.pipelineStage.findMany({ orderBy: { order: "asc" } })
+    expect(stages).toHaveLength(6)
+    expect(stages.map((stage) => stage.order)).toEqual([7, 8, 9, 10, 11, 12])
+    expect(new Set(stages.map((stage) => stage.name.trim().toLowerCase())).size).toBe(6)
+    expect(await admin.presets.applyPreset({ presetId: "agency" })).toMatchObject({ stagesCreated: 0, stagesSkipped: 6 })
+  })
+
   it("новые этапы продолжают максимальный order, а не начинают с нуля", async () => {
     const admin = makeCaller("ADMIN")
     await admin.pipeline.createStage({

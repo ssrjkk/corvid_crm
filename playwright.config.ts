@@ -19,6 +19,8 @@ export default defineConfig({
   testDir: "./e2e",
   timeout: 30000,
   retries: 1,
+  forbidOnly: Boolean(process.env.CI),
+  failOnFlakyTests: Boolean(process.env.CI),
   // В CI Playwright сам поднимает сервер (env CI=true ставится в ci.yml).
   // Локально — ручная гигиена: свежий npm run build → свежий npm run start
   // (старый сервер со старой сборкой даёт chunk-mismatch, reuse тут опасен).

@@ -202,6 +202,10 @@ model Invoice {
   issueDate DateTime      @default(now())
   dueDate   DateTime?
   paidAt    DateTime?
+  issuedAt  DateTime?
+  clientNameSnapshot    String?
+  clientEmailSnapshot   String?
+  clientAddressSnapshot String?
   currency  String        @default("RUB")
   // Итог хранится, а не пересчитывается на каждый рендер (W4): список, печать
   // и сводка считают одно и то же число. Пишется только из invoices.create.
@@ -222,6 +226,12 @@ model Invoice {
   @@index([dealId])
   @@index([createdAt])
   @@index([status])
+}
+
+// Единственная строка (id = 1); не сбрасывается при удалении черновиков.
+model InvoiceSequence {
+  id        Int    @id @default(1)
+  lastValue BigInt @default(0)
 }
 
 model InvoiceItem {

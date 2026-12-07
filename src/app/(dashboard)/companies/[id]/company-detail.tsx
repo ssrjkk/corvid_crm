@@ -270,6 +270,8 @@ export default function CompanyDetail({ companyId }: { companyId: string }) {
 
 function CompanyEditForm({ company, onDone }: { company: Company; onDone: () => void }) {
   const utils = trpc.useUtils()
+  // Версия, как и черновик, фиксируется при открытии, не при фоновом refetch.
+  const [expectedUpdatedAt] = useState(() => company.updatedAt)
   const [name, setName] = useState(company.name)
   const [email, setEmail] = useState(company.email ?? "")
   const [phone, setPhone] = useState(company.phone ?? "")
@@ -298,6 +300,7 @@ function CompanyEditForm({ company, onDone }: { company: Company; onDone: () => 
         event.preventDefault()
         update.mutate({
           id: company.id,
+          expectedUpdatedAt,
           name,
           email: email || "",
           phone,

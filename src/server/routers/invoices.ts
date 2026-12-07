@@ -1,32 +1,39 @@
 import { z } from "zod"
+import { TRPCError } from "@trpc/server"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
-import {
-  createInvoiceWithNumber,
-  formatInvoiceNumber,
-  parseInvoiceSequence,
-} from "../invoice-number"
+import { formatInvoiceNumber } from "../invoice-number"
 import { defaultCurrencySchema } from "../currency"
 import {
   invoiceItemsSchema,
   isoDaySchema,
   listPageSchema,
+  searchSchema,
   optionalDateStringSchema,
   optionalText,
   LIMITS,
 } from "../validation"
 import { listPage } from "../list-query"
+import { searchOr } from "../filters"
+import type { Prisma } from "@/generated/prisma/client"
 import { sumByCurrency, type CurrencyTotal } from "@/lib/currency"
 import { invoiceTotal } from "@/lib/money"
 import { isoDateOnly } from "@/lib/labels"
 import { InvoiceStatus } from "@/generated/prisma/client"
 
+const invoiceListSchema = listPageSchema.extend({ search: searchSchema })
+
 export const invoicesRouter = router({
-  getAll: authedProcedure.input(listPageSchema.optional()).query(async ({ input }) => {
+  getAll: authedProcedure.input(invoiceListSchema.optional()).query(async ({ input }) => {
+    const matches = searchOr(input?.search, ["number"])
+    const where: Prisma.InvoiceWhereInput = matches ? {
+      OR: [...matches, { company: { OR: searchOr(input?.search, ["name"]) } }],
+    } : {}
     return listPage(
       input,
       (page) =>
         prisma.invoice.findMany({
+          where,
           // `items` в список не едут (W4): строке нужен итог, а он лежит в
           // `total`. Позиции остаются в getById — там, где их печатают.
           include: {
@@ -38,7 +45,7 @@ export const invoicesRouter = router({
           take: page.take,
           skip: page.skip,
         }),
-      () => prisma.invoice.count(),
+      () => prisma.invoice.count({ where }),
     )
   }),
 
@@ -108,50 +115,55 @@ export const invoicesRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      // Номер: максимальный суффикс + 1 (не count — после удаления счёта
-      // count выдавал уже занятый номер). Чтение максимума и вставка закрыты в
-      // одну транзакцию: без неё N параллельных create читают один и тот же
-      // максимум, а бюджета ретрая (3 попытки) не хватает, чтобы очередь
-      // рассосалась. Замер 06.12.2026 до правки: 8 параллельных create, у
-      // последнего TRPCError CONFLICT «Такая запись уже существует» вместо
-      // счёта. Ретрай оставлен как страховка — пересчёт дешевле нового окна.
-      return prisma.$transaction(async (tx) =>
-        createInvoiceWithNumber(
-          3,
-          async () => {
-            const existing = await tx.invoice.findMany({ select: { number: true } })
-            const max = existing.reduce(
-              (highest, invoice) => Math.max(highest, parseInvoiceSequence(invoice.number)),
-              0
-            )
-            return formatInvoiceNumber(max + 1)
+      return prisma.$transaction(async (tx) => {
+        // Запись первой берёт SQLite write-lock до чтения счётчика. Максимум
+        // учитывает прямые demo/legacy-вставки, но никогда не уменьшает счётчик.
+        // Строго INV-[0-9]+: CAST без фильтра принял бы INV-12oops за 12.
+        await tx.$executeRaw`
+          INSERT INTO "InvoiceSequence" ("id", "lastValue")
+          SELECT 1, COALESCE(MAX(CAST(SUBSTR("number", 5) AS BIGINT)), 0)
+          FROM "Invoice"
+          WHERE SUBSTR("number", 1, 4) = 'INV-'
+            AND LENGTH(SUBSTR("number", 5)) > 0
+            AND SUBSTR("number", 5) NOT GLOB '*[^0-9]*'
+            AND INSTR("number", CHAR(0)) = 0
+          ON CONFLICT ("id") DO UPDATE
+          SET "lastValue" = MAX("InvoiceSequence"."lastValue", excluded."lastValue")
+        `
+        const current = await tx.invoiceSequence.findUniqueOrThrow({ where: { id: 1 } })
+        // SQLite CAST saturates at signed int64; fail closed rather than reuse
+        // a lower number if a legacy document exhausted the numeric range.
+        if (current.lastValue >= BigInt("9223372036854775807")) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Диапазон номеров счетов исчерпан" })
+        }
+        const sequence = await tx.invoiceSequence.update({
+          where: { id: 1 },
+          data: { lastValue: { increment: 1 } },
+        })
+        return tx.invoice.create({
+          data: {
+            number: formatInvoiceNumber(sequence.lastValue),
+            currency: input.currency,
+            // Итог пишется один раз вместе с позициями (W4): список, печать и
+            // сводка показывают одно число, а не пересобирают его из строк.
+            total: invoiceTotal(input.items),
+            note: input.note,
+            dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
+            companyId: input.companyId,
+            contactId: input.contactId,
+            dealId: input.dealId,
+            items: {
+              create: input.items.map((item, index) => ({
+                name: item.name,
+                qty: item.qty,
+                price: item.price,
+                position: index,
+              })),
+            },
           },
-          (number) =>
-            tx.invoice.create({
-              data: {
-                number,
-                currency: input.currency,
-                // Итог пишется один раз вместе с позициями (W4): список, печать и
-                // сводка показывают одно число, а не пересобирают его из строк.
-                total: invoiceTotal(input.items),
-                note: input.note,
-                dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
-                companyId: input.companyId,
-                contactId: input.contactId,
-                dealId: input.dealId,
-                items: {
-                  create: input.items.map((item, index) => ({
-                    name: item.name,
-                    qty: item.qty,
-                    price: item.price,
-                    position: index,
-                  })),
-                },
-              },
-              include: { items: true, company: true, contact: true, deal: true },
-            })
-        )
-      )
+          include: { items: true, company: true, contact: true, deal: true },
+        })
+      }, { maxWait: 10_000 })
     }),
 
   updateStatus: authedProcedure
@@ -162,18 +174,50 @@ export const invoicesRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      return prisma.invoice.update({
-        where: { id: input.id },
-        data: {
-          status: input.status,
-          paidAt: input.status === "PAID" ? new Date() : null,
-        },
+      return prisma.$transaction(async (tx) => {
+        const { company, contact, ...invoice } = await tx.invoice.findUniqueOrThrow({
+          where: { id: input.id },
+          include: { company: true, contact: true },
+        })
+        // Повтор запроса не меняет даже updatedAt, paidAt или issuedAt.
+        if (invoice.status === input.status) return invoice
+        const allowed = invoice.status === "DRAFT"
+          ? ["SENT", "PAID", "CANCELLED"]
+          : invoice.status === "SENT" ? ["PAID", "CANCELLED"] : []
+        if (!allowed.includes(input.status)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Недопустимый переход статуса счёта",
+          })
+        }
+        const now = new Date()
+        const issuing = invoice.status === "DRAFT" && (input.status === "SENT" || input.status === "PAID")
+        return tx.invoice.update({
+          where: { id: input.id, status: invoice.status },
+          data: {
+            status: input.status,
+            ...(input.status === "PAID" ? { paidAt: now } : {}),
+            ...(issuing ? {
+              issuedAt: now,
+              clientNameSnapshot: company?.name
+                ?? (contact ? `${contact.firstName} ${contact.lastName ?? ""}`.trim() : null),
+              clientEmailSnapshot: company?.email ?? contact?.email ?? null,
+              clientAddressSnapshot: company?.address ?? null,
+            } : {}),
+          },
+        })
       })
     }),
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input }) => {
-      return prisma.invoice.delete({ where: { id: input.id } })
+      return prisma.$transaction(async (tx) => {
+        const invoice = await tx.invoice.findUniqueOrThrow({ where: { id: input.id } })
+        if (invoice.status !== "DRAFT") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Удалить можно только черновик счёта" })
+        }
+        return tx.invoice.delete({ where: { id: input.id, status: "DRAFT" } })
+      })
     }),
 })
