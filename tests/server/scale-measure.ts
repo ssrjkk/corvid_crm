@@ -252,3 +252,114 @@ describe("масштаб 10 000 счетов: аллокация номера", 
     expect(await prisma.invoice.count()).toBe(INVOICES + 20)
   })
 })
+
+/**
+ * Планы запросов — долг, записанный в PROMPT.md дословно: «план запросов
+ * (EXPLAIN) не замерялся». Меряется не вручную переписанный SQL, а тот, что
+ * Prisma отдаёт на формы из роутеров: второй клиент с событием `query` пишет
+ * текст запроса, и ровно он уходит в `EXPLAIN QUERY PLAN`.
+ *
+ * Вечным здесь стоит только структурное утверждение: страница с LIMIT обязана
+ * читаться индексом. `SCAN` по `count` остаётся законным — посчитать 10 000
+ * строк иначе нельзя, и это не тот путь, по которому ходит экран.
+ */
+/**
+ * Полный скан таблицы в плане SQLite. Формулировка коварная: `SCAN main.Deal
+ * USING INDEX Deal_createdAt_idx` — это обход ПО ИНДЕКСУ в нужном порядке
+ * (именно так читается страница с `ORDER BY createdAt DESC LIMIT n`), а
+ * опасен только `SCAN` без индекса. Отсюда два условия, без которых детектор
+ * молчит вечно: префикс схемы `main.` и различие «SCAN» / «SCAN … USING INDEX».
+ */
+function isFullScan(detail: string, table: "Deal" | "Invoice"): boolean {
+  if (!new RegExp(`SCAN (?:main\\.)?${table}\\b`).test(detail)) return false
+  return !/USING (?:COVERING )?INDEX/.test(detail)
+}
+
+describe("план запросов на 10 000 сделок и 10 000 счетов", () => {
+  it("детектор полного скана различает SCAN по индексу и SCAN без него", () => {
+    // Самопроверка детектора на живых строках плана: без неё «сканов не
+    // найдено» выше может означать просто слепой детектор.
+    expect(isFullScan("SCAN main.Deal USING INDEX Deal_createdAt_idx", "Deal")).toBe(false)
+    expect(isFullScan("SCAN main.Deal", "Deal")).toBe(true)
+    expect(isFullScan("SEARCH main.Deal USING INDEX sqlite_autoindex_Deal_1 (id=?)", "Deal")).toBe(
+      false,
+    )
+    expect(isFullScan("SCAN main.Invoice", "Invoice")).toBe(true)
+    // Чужая таблица не считается: SCAN Contact здесь ни при чём.
+    expect(isFullScan("SCAN main.Contact", "Deal")).toBe(false)
+  })
+
+  it("страницы списков читаются индексом, а не полным сканом таблицы", async () => {
+    const { PrismaClient } = await import("@/generated/prisma/client")
+    const { PrismaBetterSqlite3 } = await import("@prisma/adapter-better-sqlite3")
+    // Параметры берутся из того же события: `EXPLAIN QUERY PLAN SELECT … LIMIT ?`
+    // без привязки падает с «Too few parameter values were provided», а
+    // подмена литералами была бы уже другим запросом.
+    const emitted: { sql: string; params: unknown[] }[] = []
+    const probe = new PrismaClient({
+      adapter: new PrismaBetterSqlite3({
+        url: process.env.DATABASE_URL ?? "file:./test.db",
+      }),
+      log: [{ emit: "event", level: "query" }],
+    })
+    probe.$on("query", (event) => {
+      emitted.push({
+        sql: event.query,
+        params: JSON.parse(event.params || "[]") as unknown[],
+      })
+    })
+
+    try {
+      // Формы совпадают с deals.getAll и invoices.getAll: те же include, тот же
+      // порядок, тот же потолок страницы.
+      await probe.deal.findMany({
+        include: { stage: true, company: true, contact: true, owner: true },
+        orderBy: { createdAt: "desc" },
+        take: LIST_PAGE_MAX,
+        skip: 0,
+      })
+      await probe.invoice.findMany({
+        include: { company: true, contact: true, deal: true },
+        orderBy: { createdAt: "desc" },
+        take: LIST_PAGE_MAX,
+        skip: 0,
+      })
+
+      const paged = emitted.filter((entry) => /\bLIMIT\b/i.test(entry.sql))
+      // Анти-вакуум: без записанных запросов сравнение планов было бы тишиной.
+      expect(
+        paged.length,
+        `Prisma не записал ни одного запроса со страницей (всего: ${emitted.length})`,
+      ).toBeGreaterThanOrEqual(2)
+
+      const scans: string[] = []
+      for (const entry of paged) {
+        const plan = (await probe.$queryRawUnsafe(
+          `EXPLAIN QUERY PLAN ${entry.sql}`,
+          ...entry.params,
+        )) as unknown as Array<{ detail: string }>
+        const lines = plan.map((row) => row.detail)
+        console.info(`план: ${entry.sql.slice(0, 78)}…\n  ${lines.join("\n  ")}`)
+        for (const line of lines) {
+          if (isFullScan(line, "Deal") || isFullScan(line, "Invoice")) scans.push(line)
+        }
+      }
+      expect(scans, `страница читается полным сканом: ${scans.join(" | ")}`).toEqual([])
+
+      // Живой контроль на плане, а не на строке из теста выше: `title` не
+      // индексируется, поэтому этот запрос обязан дать настоящий SCAN — если
+      // детектор его не назовёт, и предыдущая проверка ничего не стоит.
+      const control = (await probe.$queryRawUnsafe(
+        "EXPLAIN QUERY PLAN SELECT id FROM Deal WHERE title = 'нет такого'",
+      )) as unknown as Array<{ detail: string }>
+      const controlLines = control.map((row) => row.detail)
+      console.info(`план контроль (без индекса): ${controlLines.join(" | ")}`)
+      expect(
+        controlLines.some((line) => isFullScan(line, "Deal")),
+        `детектор молчит на настоящем скане: ${controlLines.join(" | ")}`,
+      ).toBe(true)
+    } finally {
+      await probe.$disconnect()
+    }
+  })
+})
