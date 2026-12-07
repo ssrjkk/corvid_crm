@@ -123,10 +123,17 @@ function deferred<T>() {
 }
 
 async function until(assertion: () => void) {
-  await vi.waitFor(async () => {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    assertion()
-  })
+  // Дефолтный лимит `vi.waitFor` — одна секунда. На нагруженной машине пять
+  // колонок с 425 строками не успевают погасить `isFetching`, и тест краснел
+  // без всякого дефекта в коде (замер: 624 с против 420 с на том же дереве).
+  // Граница щедрая, но конечная: незакрытый запрос по-прежнему даёт красный.
+  await vi.waitFor(
+    async () => {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+      assertion()
+    },
+    { timeout: 30_000 },
+  )
 }
 
 async function mount() {
