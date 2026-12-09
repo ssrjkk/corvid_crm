@@ -31,6 +31,7 @@ export default function SignUpPage() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [confirm, setConfirm] = useState("")
+  const [setupToken, setSetupToken] = useState("")
 
   const createAdmin = trpc.onboarding.createFirstAdmin.useMutation({
     onSuccess: () => {
@@ -50,7 +51,7 @@ export default function SignUpPage() {
       toast.error("Пароли не совпадают")
       return
     }
-    createAdmin.mutate({ name, email, password })
+    createAdmin.mutate({ name, email, password, setupToken: setupToken.trim() || undefined })
   }
 
   if (isLoading) {
@@ -157,6 +158,22 @@ export default function SignUpPage() {
           required
           minLength={8}
         />
+        {status.setupTokenRequired && (
+          <div className="space-y-1">
+            <Input
+              type="password"
+              placeholder="Код установки (SETUP_TOKEN)"
+              aria-label="Код установки"
+              value={setupToken}
+              onChange={(e) => setSetupToken(e.target.value)}
+              autoComplete="off"
+              required
+            />
+            <p className="text-xs text-muted-foreground">
+              Код задаётся переменной окружения SETUP_TOKEN на сервере.
+            </p>
+          </div>
+        )}
         <Button type="submit" className="w-full" disabled={createAdmin.isPending}>
           {createAdmin.isPending ? "Создаю…" : "Создать администратора"}
         </Button>

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { router, anonymousProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
-import { bootstrapFirstAdmin } from "../user-admin"
+import { bootstrapFirstAdmin, setupTokenRequired } from "../user-admin"
 import { LIMITS, passwordSchema, requiredEmailSchema, requiredText } from "../validation"
 
 /**
@@ -15,7 +15,12 @@ import { LIMITS, passwordSchema, requiredEmailSchema, requiredText } from "../va
 export const onboardingRouter = router({
   status: anonymousProcedure.query(async () => {
     const users = await prisma.user.count()
-    return { needsSetup: users === 0 }
+    return {
+      needsSetup: users === 0,
+      // Показывать поле кода нужно и тогда, когда сервер ещё не настроен:
+      // иначе владелец заполнит форму и получит отказ без объяснения.
+      setupTokenRequired: setupTokenRequired(),
+    }
   }),
 
   createFirstAdmin: anonymousProcedure
@@ -24,6 +29,7 @@ export const onboardingRouter = router({
         name: requiredText("имя", LIMITS.shortName),
         email: requiredEmailSchema,
         password: passwordSchema,
+        setupToken: z.string().max(200).optional(),
       })
     )
     .mutation(async ({ input }) => bootstrapFirstAdmin(input)),

@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { afterEach, beforeAll, describe, expect, it } from "vitest"
 import { verifyPassword } from "better-auth/crypto"
 import { prisma } from "@/lib/prisma"
 import { createCallerFactory, type Context } from "@/server/trpc"
@@ -34,7 +34,7 @@ describe("users.me (источник роли для UI-гейтов)", () => {
 describe("первый запуск (V39)", () => {
   it("на пустой базе мастер открыт", async () => {
     const status = await makeCaller("ANON").onboarding.status()
-    expect(status).toEqual({ needsSetup: true })
+    expect(status).toEqual({ needsSetup: true, setupTokenRequired: false })
   })
 
   it("создаёт ADMIN и закрывает мастер навсегда", async () => {
@@ -47,7 +47,7 @@ describe("первый запуск (V39)", () => {
     expect(created.email).toBe("first@example.com")
 
     const status = await makeCaller("ANON").onboarding.status()
-    expect(status).toEqual({ needsSetup: false })
+    expect(status).toEqual({ needsSetup: false, setupTokenRequired: false })
 
     await expect(
       makeCaller("ANON").onboarding.createFirstAdmin({
@@ -142,5 +142,86 @@ describe("users: управление доступом (V39)", () => {
     await expect(
       makeCaller("ADMIN").users.setRole({ id: "ghost", role: "VIEWER" })
     ).rejects.toMatchObject({ code: "NOT_FOUND" })
+  })
+})
+
+/**
+ * Код установки (P0): пустая база не доказывает, что запрос пришёл от
+ * владельца. В production без SETUP_TOKEN мастер обязан быть закрыт, а
+ * заданный код — проверяться до создания пользователя.
+ */
+describe("код установки первого администратора", () => {
+  const originalToken = process.env.SETUP_TOKEN
+  const originalNodeEnv = process.env.NODE_ENV
+
+  afterEach(() => {
+    if (originalToken === undefined) delete process.env.SETUP_TOKEN
+    else process.env.SETUP_TOKEN = originalToken
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = originalNodeEnv
+  })
+
+  it("в production без SETUP_TOKEN мастер закрыт и ничего не создаёт", async () => {
+    await resetDb()
+    delete process.env.SETUP_TOKEN
+    process.env.NODE_ENV = "production"
+
+    await expect(makeCaller("ANON").onboarding.status()).resolves.toEqual({
+      needsSetup: true,
+      setupTokenRequired: true,
+    })
+    await expect(
+      makeCaller("ANON").onboarding.createFirstAdmin({
+        name: "Самозванец",
+        email: "intruder@example.com",
+        password: "StrongPass123",
+      })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("SETUP_TOKEN"),
+    })
+    expect(await prisma.user.count()).toBe(0)
+  })
+
+  it("короткий и неверный код отклоняются, верный создаёт ADMIN", async () => {
+    await resetDb()
+    process.env.NODE_ENV = "test"
+    process.env.SETUP_TOKEN = "short-code"
+
+    await expect(
+      makeCaller("ANON").onboarding.createFirstAdmin({
+        name: "Короткий код",
+        email: "short@example.com",
+        password: "StrongPass123",
+        setupToken: "short-code",
+      })
+    ).rejects.toMatchObject({ message: expect.stringContaining("слишком короткий") })
+
+    process.env.SETUP_TOKEN = "setup-token-0123456789-abcdef"
+    await expect(
+      makeCaller("ANON").onboarding.createFirstAdmin({
+        name: "Чужой код",
+        email: "wrong@example.com",
+        password: "StrongPass123",
+        setupToken: "setup-token-ffffffffffff-ffffff",
+      })
+    ).rejects.toMatchObject({ message: expect.stringContaining("Неверный код") })
+    await expect(
+      makeCaller("ANON").onboarding.createFirstAdmin({
+        name: "Без кода",
+        email: "missing@example.com",
+        password: "StrongPass123",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
+    expect(await prisma.user.count()).toBe(0)
+
+    const created = await makeCaller("ANON").onboarding.createFirstAdmin({
+      name: "Владелец",
+      email: "owner@example.com",
+      password: "StrongPass123",
+      setupToken: "setup-token-0123456789-abcdef",
+    })
+    expect(created.role).toBe("ADMIN")
+    expect(await prisma.user.count()).toBe(1)
   })
 })

@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server"
 import { hashPassword } from "better-auth/crypto"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import type { UserRole } from "@/generated/prisma/client"
 
@@ -94,16 +94,67 @@ export function createManagedUser(input: {
 }
 
 /**
+ * Код установки — вторая граница мастера первого запуска.
+ *
+ * Пустая база сама по себе не доказывает, что перед нами владелец: на свежем
+ * публичном URL мастер успевает открыть любой сканер. Поэтому в production
+ * `SETUP_TOKEN` обязателен, а без него `createFirstAdmin` закрыт. В dev/test
+ * пустой токен допустим (локальная установка), но если он задан — проверяется
+ * всегда. Сравнение идёт по SHA-256 через timingSafeEqual: длина и первые
+ * байты не утекают по времени ответа.
+ */
+const SETUP_TOKEN_MIN = 24
+
+export function setupTokenRequired(): boolean {
+  return Boolean(process.env.SETUP_TOKEN?.trim()) || process.env.NODE_ENV === "production"
+}
+
+function sameToken(provided: string, expected: string): boolean {
+  const a = createHash("sha256").update(provided).digest()
+  const b = createHash("sha256").update(expected).digest()
+  return timingSafeEqual(a, b)
+}
+
+function assertSetupToken(provided: string | undefined): void {
+  const expected = process.env.SETUP_TOKEN?.trim()
+  if (!expected) {
+    if (process.env.NODE_ENV === "production") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Первый запуск закрыт: на сервере не задан SETUP_TOKEN. Задайте код в окружении и перезапустите приложение",
+      })
+    }
+    return
+  }
+  if (expected.length < SETUP_TOKEN_MIN) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `SETUP_TOKEN слишком короткий: нужно не меньше ${SETUP_TOKEN_MIN} символов`,
+    })
+  }
+  const token = provided?.trim()
+  if (!token || !sameToken(token, expected)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Неверный код установки",
+    })
+  }
+}
+
+/**
  * Мастер первого запуска. Разрешён только пока в базе нет ни одного
  * пользователя; создаёт ADMIN и закрывает дальнейшую публичную регистрацию.
- * Проверка и вставка — в одной транзакции, чтобы два одновременных запроса
+ * Проверка кода и вставка — в одной транзакции, чтобы два одновременных запроса
  * не создали двух «первых» администраторов.
  */
 export async function bootstrapFirstAdmin(input: {
   name: string
   email: string
   password: string
+  setupToken?: string
 }): Promise<ManagedUser> {
+  assertSetupToken(input.setupToken)
   const email = normalizeEmail(input.email)
   const passwordHash = await hashPassword(input.password)
   const id = randomUUID()
