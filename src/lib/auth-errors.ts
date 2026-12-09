@@ -27,6 +27,10 @@ const RU_BY_CODE: Record<string, string> = {
   VALIDATION_ERROR: "Проверьте корректность полей",
   INVALID_ORIGIN: "Недопустимый источник запроса (проверьте BETTER_AUTH_URL)",
   CROSS_SITE_NAVIGATION_LOGIN_BLOCKED: "Запрос заблокирован защитой. Откройте сайт напрямую",
+  // Свой code из `src/lib/auth.ts` (databaseHooks.session.create): вход
+  // отключённого админом аккаунта отказывает намеренно, и это не «неверный
+  // пароль» — иначе человек думает, что забыл пароль, и сломал бы себе пароль.
+  USER_DISABLED: "Учётная запись отключена администратором",
 }
 
 const RATE_LIMIT_MESSAGE = "Слишком много попыток. Подождите немного"

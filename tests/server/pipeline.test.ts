@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { trpcToastMessage } from "@/server/error-format"
 import { makeCaller, resetDb, seedStages } from "../helpers"
@@ -135,13 +135,143 @@ describe("pipeline: управление этапами", () => {
   })
 })
 
+describe("pipeline: transactional invariants", () => {
+  beforeEach(async () => {
+    await resetDb()
+  })
+
+  it.each(["create", "update", "delete", "reorder", "init"] as const)("%s uses transaction reads and writes", async (method) => {
+    const caller = makeCaller()
+    const stages = method === "init" ? [] : await seedStages()
+    const block = () => { throw new Error("global client used") }
+    const guards = [
+      vi.spyOn(prisma.pipelineStage, "findMany").mockImplementation(block),
+      vi.spyOn(prisma.pipelineStage, "findUnique").mockImplementation(block),
+      vi.spyOn(prisma.pipelineStage, "count").mockImplementation(block),
+      vi.spyOn(prisma.pipelineStage, "create").mockImplementation(block),
+      vi.spyOn(prisma.pipelineStage, "createMany").mockImplementation(block),
+      vi.spyOn(prisma.pipelineStage, "update").mockImplementation(block),
+      vi.spyOn(prisma.pipelineStage, "delete").mockImplementation(block),
+      vi.spyOn(prisma.deal, "count").mockImplementation(block),
+      vi.spyOn(prisma.deal, "findMany").mockImplementation(block),
+      vi.spyOn(prisma.deal, "updateMany").mockImplementation(block),
+    ]
+    try {
+      if (method === "create") await caller.pipeline.createStage({ name: "Транзакционный" })
+      if (method === "update") await caller.pipeline.updateStage({ id: stages[0].id, name: "Обновлённый", kind: "WON" })
+      if (method === "delete") await caller.pipeline.deleteStage({ id: stages[0].id })
+      if (method === "reorder") {
+        const ids = stages.map((stage) => stage.id).reverse()
+        expect((await caller.pipeline.reorderStages({ ids })).map((stage) => stage.id)).toEqual(ids)
+      }
+      if (method === "init") expect(await caller.pipeline.initDefault()).toEqual({ created: 5 })
+      for (const guard of guards) expect(guard).not.toHaveBeenCalled()
+    } finally {
+      for (const guard of guards) guard.mockRestore()
+    }
+    expect(await prisma.pipelineStage.count()).toBe(method === "create" ? 6 : method === "delete" ? 4 : 5)
+  })
+
+  it("initDefault does not alter a nonempty pipeline", async () => {
+    await seedStages()
+    const before = await prisma.pipelineStage.findMany()
+    expect(await makeCaller().pipeline.initDefault()).toEqual({ created: 0 })
+    expect(await prisma.pipelineStage.findMany()).toEqual(before)
+  })
+
+  it("nonempty deletion preserves both stage and deal", async () => {
+    const stages = await seedStages()
+    const deal = await makeCaller().deals.create({ title: "Занято", stageId: stages[0].id })
+    await expect(makeCaller().pipeline.deleteStage({ id: stages[0].id })).rejects.toMatchObject({ code: "CONFLICT" })
+    expect(await prisma.pipelineStage.findUnique({ where: { id: stages[0].id } })).toEqual(stages[0])
+    expect(await prisma.deal.findUnique({ where: { id: deal.id } })).toMatchObject({ stageId: stages[0].id })
+  })
+
+  it("bulk kind changes advance per-row versions across batches with a frozen clock", async () => {
+    const caller = makeCaller()
+    const stage = await caller.pipeline.createStage({ name: "Версии пакета" })
+    const now = new Date("2026-12-01T12:00:00.000Z").getTime()
+    const oldClosedAt = new Date("2001-02-03T04:05:06.000Z")
+    await prisma.deal.createMany({
+      data: Array.from({ length: 201 }, (_, index) => ({
+        id: `version-batch-${String(index).padStart(3, "0")}`,
+        title: `Пакет ${index}`, stageId: stage.id, status: "OPEN" as const,
+        updatedAt: new Date(now + (index % 2 === 0 ? index : -1000)),
+      })),
+    })
+    const alreadyWon = await prisma.deal.create({ data: {
+      title: "Уже закрыта", stageId: stage.id, status: "WON", closedAt: oldClosedAt,
+      updatedAt: new Date(now + 1000),
+    } })
+    const outside = await prisma.deal.create({ data: { title: "Другой этап", updatedAt: new Date(now + 500) } })
+    const field = await caller.customFields.create({ entityType: "DEAL", label: "Пакетное поле", type: "TEXT" })
+    const editedId = "version-batch-000"
+    await prisma.dealFieldValue.create({ data: { dealId: editedId, fieldId: field.id, value: "Не удалять" } })
+    const initial = await prisma.deal.findMany({ where: { stageId: stage.id }, orderBy: { id: "asc" } })
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(now)
+    try {
+      await caller.pipeline.updateStage({ id: stage.id, kind: "WON" })
+      const won = await prisma.deal.findMany({ where: { stageId: stage.id }, orderBy: { id: "asc" } })
+      expect(won).toHaveLength(202)
+      for (const [index, deal] of won.entries()) {
+        if (deal.id === alreadyWon.id) expect(deal).toEqual(alreadyWon)
+        else expect(deal).toEqual({
+          ...initial[index], status: "WON", closedAt: new Date(now),
+          updatedAt: new Date(Math.max(now, initial[index].updatedAt.getTime() + 1)),
+        })
+      }
+      const before = await caller.deals.getById({ id: editedId })
+      expect(before?.customFields).toHaveLength(1)
+      await expect(caller.deals.update({
+        id: editedId, expectedUpdatedAt: initial.find((deal) => deal.id === editedId)!.updatedAt,
+        title: "Устаревшая форма", stageId: stage.id, fields: [],
+      })).rejects.toMatchObject({ code: "CONFLICT" })
+      expect(await caller.deals.getById({ id: editedId })).toEqual(before)
+
+      await caller.pipeline.updateStage({ id: stage.id, kind: "OPEN" })
+      const reopened = await prisma.deal.findMany({ where: { stageId: stage.id }, orderBy: { id: "asc" } })
+      for (const [index, deal] of reopened.entries()) {
+        expect(deal).toEqual({
+          ...won[index], status: "OPEN", closedAt: null,
+          updatedAt: new Date(Math.max(now, won[index].updatedAt.getTime() + 1)),
+        })
+      }
+      expect(await prisma.deal.findUnique({ where: { id: outside.id } })).toEqual(outside)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(["OPEN", "WON", "LOST"] as const)("bulk kind change to %s respects each deal closure", async (kind) => {
+    const stage = await prisma.pipelineStage.create({ data: { name: "Пакетный", kind: kind === "OPEN" ? "WON" : "OPEN" } })
+    const oldClosedAt = new Date("2001-02-03T04:05:06.000Z")
+    for (const status of ["OPEN", "WON", "LOST"] as const) {
+      await prisma.deal.create({ data: { title: status, stageId: stage.id, status, closedAt: oldClosedAt } })
+    }
+    const started = Date.now()
+    await makeCaller().pipeline.updateStage({ id: stage.id, kind })
+    const deals = await prisma.deal.findMany({ where: { stageId: stage.id } })
+    expect(deals).toHaveLength(3)
+    for (const deal of deals) {
+      expect(deal.status).toBe(kind)
+      if (kind === "OPEN") expect(deal.closedAt).toBeNull()
+      else if (deal.title === kind) expect(deal.closedAt).toEqual(oldClosedAt)
+      else expect(deal.closedAt!.getTime()).toBeGreaterThanOrEqual(started)
+    }
+    const before = await prisma.deal.findMany({ where: { stageId: stage.id } })
+    await makeCaller().pipeline.updateStage({ id: stage.id, name: "Пакетный переименован", kind })
+    expect(await prisma.deal.findMany({ where: { stageId: stage.id } })).toEqual(before)
+  })
+})
+
 describe("deals.tags", () => {
   it("теги сохраняются и обновляются", async () => {
     const admin = makeCaller("ADMIN")
     const deal = await admin.deals.create({ title: "С тегами", tags: "срочно, крупный" })
     expect(deal.tags).toBe("срочно, крупный")
 
-    const updated = await admin.deals.update({ id: deal.id, tags: "vip" })
+    const updated = await admin.deals.update({ id: deal.id, expectedUpdatedAt: deal.updatedAt, tags: "vip" })
     expect(updated.tags).toBe("vip")
   })
 })

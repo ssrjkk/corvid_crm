@@ -73,20 +73,109 @@ describe("invoices.create: целостность номеров (V26)", () => {
   })
 })
 
-describe("invoices.updateStatus", () => {
-  it("PAID ставит paidAt, возврат в DRAFT сбрасывает", async () => {
+/**
+ * Выставленный счёт — денежный документ, а не заметка: статус живёт по
+ * DRAFT → SENT/PAID/CANCELLED, содержимое после выпуска не перезаписывается,
+ * а клиент печатается по снимку на момент выпуска.
+ */
+describe("invoices.updateStatus: жизненный цикл документа", () => {
+  it("выпуск фиксирует дату и реквизиты клиента, правка компании не меняет счёт", async () => {
+    const caller = makeCaller("ADMIN")
+    const company = await prisma.company.create({
+      data: { name: "ООО Поставщик", email: "old@example.local", address: "Москва, 1" },
+    })
+    const invoice = await caller.invoices.create({
+      companyId: company.id,
+      items: [{ name: "Работы", qty: 1, price: 100 }],
+    })
+    expect(invoice.issuedAt).toBeNull()
+    expect(invoice.clientNameSnapshot).toBeNull()
+
+    const sent = await caller.invoices.updateStatus({ id: invoice.id, status: "SENT" })
+    expect(sent.issuedAt).toBeInstanceOf(Date)
+    expect(sent.clientNameSnapshot).toBe("ООО Поставщик")
+    expect(sent.clientEmailSnapshot).toBe("old@example.local")
+    expect(sent.clientAddressSnapshot).toBe("Москва, 1")
+
+    // Живая карточка меняется — документ обязан остаться прежним.
+    await prisma.company.update({
+      where: { id: company.id },
+      data: { name: "ООО Переименован", email: "new@example.local", address: "Питер, 2" },
+    })
+    const detail = await caller.invoices.getById({ id: invoice.id })
+    expect(detail?.clientNameSnapshot).toBe("ООО Поставщик")
+    expect(detail?.clientEmailSnapshot).toBe("old@example.local")
+    expect(detail?.clientAddressSnapshot).toBe("Москва, 1")
+  })
+
+  it("счёт без компании берёт имя и почту контакта", async () => {
+    const caller = makeCaller("ADMIN")
+    const contact = await prisma.contact.create({
+      data: { firstName: "Иван", lastName: "Петров", email: "ivan@example.local" },
+    })
+    const invoice = await caller.invoices.create({
+      contactId: contact.id,
+      items: [{ name: "Консультация", qty: 1, price: 100 }],
+    })
+    const sent = await caller.invoices.updateStatus({ id: invoice.id, status: "SENT" })
+    expect(sent.clientNameSnapshot).toBe("Иван Петров")
+    expect(sent.clientEmailSnapshot).toBe("ivan@example.local")
+    expect(sent.clientAddressSnapshot).toBeNull()
+  })
+
+  it("PAID ставит paidAt и повтор запроса не двигает ни paidAt, ни updatedAt", async () => {
     const caller = makeCaller("ADMIN")
     const invoice = await caller.invoices.create({
       items: [{ name: "Разработка", qty: 1, price: 45000 }],
     })
-
     const paid = await caller.invoices.updateStatus({ id: invoice.id, status: "PAID" })
     expect(paid.status).toBe("PAID")
-    expect(paid.paidAt).not.toBeNull()
+    expect(paid.paidAt).toBeInstanceOf(Date)
+    // Оплата черновика = выпуск: дата выпуска ставится и здесь, а не только
+    // на переходе в SENT.
+    expect(paid.issuedAt).toBeInstanceOf(Date)
 
-    const draft = await caller.invoices.updateStatus({ id: invoice.id, status: "DRAFT" })
-    expect(draft.status).toBe("DRAFT")
-    expect(draft.paidAt).toBeNull()
+    const again = await caller.invoices.updateStatus({ id: invoice.id, status: "PAID" })
+    expect(again.paidAt).toEqual(paid.paidAt)
+    expect(again.updatedAt).toEqual(paid.updatedAt)
+
+    const row = await prisma.invoice.findUniqueOrThrow({ where: { id: invoice.id } })
+    expect(row.paidAt).toEqual(paid.paidAt)
+    expect(row.updatedAt).toEqual(paid.updatedAt)
+  })
+
+  it("обратные и терминальные переходы отбиты, строка не изменилась", async () => {
+    const caller = makeCaller("ADMIN")
+    const issued = await caller.invoices.create({
+      items: [{ name: "Работы", qty: 1, price: 100 }],
+    })
+    await caller.invoices.updateStatus({ id: issued.id, status: "SENT" })
+    // Из выставленного в черновик — нельзя (иначе номер и дата «плывут»).
+    await expect(
+      caller.invoices.updateStatus({ id: issued.id, status: "DRAFT" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    await caller.invoices.updateStatus({ id: issued.id, status: "PAID" })
+    const paidRow = await prisma.invoice.findUniqueOrThrow({ where: { id: issued.id } })
+    expect(paidRow.status).toBe("PAID")
+
+    const cancelled = await caller.invoices.create({
+      items: [{ name: "Работы", qty: 1, price: 100 }],
+    })
+    await caller.invoices.updateStatus({ id: cancelled.id, status: "CANCELLED" })
+    await expect(
+      caller.invoices.updateStatus({ id: cancelled.id, status: "SENT" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    await expect(
+      caller.invoices.updateStatus({ id: cancelled.id, status: "DRAFT" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    // Ни одна отбитая правка не тронула строки.
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: cancelled.id } })).status).toBe(
+      "CANCELLED"
+    )
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: issued.id } })).updatedAt).toEqual(
+      paidRow.updatedAt
+    )
   })
 })
 
@@ -102,6 +191,30 @@ describe("invoices.delete", () => {
     await caller.invoices.delete({ id: invoice.id })
     const found = await caller.invoices.getById({ id: invoice.id })
     expect(found).toBeNull()
+  })
+
+  it("выставленный счёт неудалим, черновик удаляется", async () => {
+    const caller = makeCaller("ADMIN")
+    const invoice = await caller.invoices.create({
+      items: [{ name: "A", qty: 1, price: 1 }],
+    })
+    await caller.invoices.updateStatus({ id: invoice.id, status: "SENT" })
+
+    await expect(caller.invoices.delete({ id: invoice.id })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    })
+    expect(await prisma.invoice.findUnique({ where: { id: invoice.id } })).not.toBeNull()
+    expect(await prisma.invoiceItem.count({ where: { invoiceId: invoice.id } })).toBe(1)
+
+    // Отмена тоже не превращает документ в удаляемый черновик.
+    await caller.invoices.updateStatus({ id: invoice.id, status: "CANCELLED" })
+    await expect(caller.invoices.delete({ id: invoice.id })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    })
+
+    const draft = await caller.invoices.create({ items: [{ name: "B", qty: 1, price: 1 }] })
+    await caller.invoices.delete({ id: draft.id })
+    expect(await prisma.invoice.findUnique({ where: { id: draft.id } })).toBeNull()
   })
 
   it("регресс V22: VIEWER и MANAGER не могут удалять счёт (право только у ADMIN)", async () => {
@@ -165,12 +278,19 @@ describe("invoices: сохранённый итог = суммы позиций 
   })
 })
 
+/**
+ * Плотная серия нужна там, где сравнивается абсолютная цена номера; сброс
+ * счётчика — часть такого старта, иначе тест зависел бы от прошлых describe.
+ */
+async function resetNumbering() {
+  await prisma.invoiceItem.deleteMany()
+  await prisma.invoice.deleteMany()
+  await prisma.invoiceSequence.deleteMany()
+}
+
 describe("invoices.create: нумерация после удаления (V39)", () => {
-  it("не пытается занять номер существующего счёта и не уходит в ретраи", async () => {
-    // Чистим счета, чтобы номера были плотными и баг «count + 1» был
-    // детерминированным: 0001, 0002, 0003 → удалили 0002 → счёт 0004.
-    await prisma.invoiceItem.deleteMany()
-    await prisma.invoice.deleteMany()
+  it("удалённый номер не выдаётся заново, серия идёт вперёд", async () => {
+    await resetNumbering()
     const caller = makeCaller("ADMIN")
     const make = () =>
       caller.invoices.create({ items: [{ name: "Работы", qty: 1, price: 100 }] })
@@ -180,26 +300,41 @@ describe("invoices.create: нумерация после удаления (V39)"
     expect(second.number).toBe("INV-0002")
     expect((await make()).number).toBe("INV-0003")
 
+    // Удалён ПОСЛЕДНИЙ номер: старый расчёт «максимум + 1» прочитал бы 0002 и
+    // снова выдал уже существовавший в документах номер. Счётчик — постоянный.
     await caller.invoices.delete({ id: second.id })
-    const next = await make()
-    expect(next.number).toBe("INV-0004")
+    const last = await caller.invoices.create({
+      items: [{ name: "Работы", qty: 1, price: 100 }],
+    })
+    expect(last.number).toBe("INV-0004")
+    await caller.invoices.delete({ id: last.id })
+    expect((await make()).number).toBe("INV-0005")
 
     const numbers = (await caller.invoices.getAll()).items.map((invoice) => invoice.number)
     expect(new Set(numbers).size).toBe(numbers.length)
+    expect([...numbers].sort()).toEqual(["INV-0001", "INV-0003", "INV-0005"])
+  })
+
+  it("номер, вставленный мимо счётчика, не перекрывается", async () => {
+    await resetNumbering()
+    // Демо и прямые правки БД пишут Invoice без счётчика: агрегат в
+    // invoices.create обязан поднять пол, а не выдать занятый номер.
+    await prisma.invoice.create({ data: { number: "INV-0500", total: 1 } })
+    const caller = makeCaller("ADMIN")
+    const made = await caller.invoices.create({
+      items: [{ name: "Работы", qty: 1, price: 100 }],
+    })
+    expect(made.number).toBe("INV-0501")
+    expect(await prisma.invoice.count({ where: { number: "INV-0500" } })).toBe(1)
   })
 })
 
 describe("invoices.create: гонка за номер", () => {
   it("восемь параллельных create дают восемь подряд идущих номеров", async () => {
-    // SKILL называл эту гонку невоспроизводимой. Она воспроизводится и в одном
-    // процессе: несколько create успевают прочитать один и тот же максимум до
-    // записи, проигравший упирается в P2002 и обязан ретраиться с пересчётом
-    // (createInvoiceWithNumber). Нетривиальность доказана мутацией attempts
-    // 3 -> 1: с одной попыткой тест краснеет на первом же конфликте.
-    // Свой чистый старт — как в кейсе V39 ниже: плотная серия обязательна,
-    // иначе тест зависел бы от номеров, которые раздал предыдущий describe.
-    await prisma.invoiceItem.deleteMany()
-    await prisma.invoice.deleteMany()
+    // В одном процессе несколько create успевают прочитать один счётчик до
+    // фиксации. Ретрай тут не при чём: каждый create увеличивает строку
+    // счётчика под write-lock SQLite, поэтому дублей не возникает.
+    await resetNumbering()
     const caller = makeCaller("ADMIN")
     const made = await Promise.all(
       Array.from({ length: 8 }, (_, index) =>

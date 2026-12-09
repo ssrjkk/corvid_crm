@@ -39,7 +39,7 @@ export const presetsRouter = router({
         ])
 
         // Этапы: пропускаем по имени, новые ставим после максимального order.
-        const stageNames = new Set(existingStages.map((stage) => stage.name))
+        const stageNames = new Set(existingStages.map((stage) => stage.name.trim().toLowerCase()))
         let nextStageOrder = existingStages.reduce(
           (next, stage) => Math.max(next, stage.order + 1),
           0
@@ -48,7 +48,8 @@ export const presetsRouter = router({
         let stagesSkipped = 0
 
         for (const stage of preset.stages) {
-          if (stageNames.has(stage.name)) {
+          const normalizedName = stage.name.trim().toLowerCase()
+          if (stageNames.has(normalizedName)) {
             stagesSkipped += 1
             continue
           }
@@ -60,7 +61,7 @@ export const presetsRouter = router({
               kind: stage.kind ?? StageKind.OPEN,
             },
           })
-          stageNames.add(stage.name)
+          stageNames.add(normalizedName)
           nextStageOrder += 1
           stagesCreated += 1
         }

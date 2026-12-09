@@ -102,6 +102,10 @@ jobs:
         env:
           DATABASE_URL: "file:./ci.db"
           BETTER_AUTH_SECRET: "corvid-ci-secret-0123456789-abcdefghijklmnop"
+          # Волна D требует явный URL в production: `next build` исполняет
+          # модуль auth при сборе данных страницы, и без этой переменной
+          # сборка падает до e2e (CI run 48332153799).
+          BETTER_AUTH_URL: "http://localhost:3000"
 
       - name: E2E (webServer поднимает собранный .next)
         run: npx playwright test

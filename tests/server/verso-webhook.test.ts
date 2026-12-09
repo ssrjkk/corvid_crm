@@ -64,6 +64,7 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
+  vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-forwarded-for")
   // Окно лимитера живёт в модуле, а тестов в файле больше, чем лимит: без
   // сброса последний тест получал бы 429 вместо того статуса, который проверяет.
   resetRateLimits()
@@ -83,6 +84,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   delete process.env.VERSO_WEBHOOK_SECRET
   delete process.env.TELEGRAM_BOT_TOKEN

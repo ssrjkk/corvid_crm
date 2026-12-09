@@ -54,6 +54,31 @@ const SOURCES = [
   .map((f) => path.relative(ROOT, f).replace(/\\/g, "/"))
   .sort();
 
+// Цели цитат — шире, чем множество проверяемых файлов. Обходим на комментариях
+// код (`src`/`tests`/`e2e`), а разрешать ссылку обязаны по всему дереву поставки:
+// `scripts/seed-demo.mjs`, `prisma/schema.prisma`, `README.md` — живые файлы этого
+// репозитория, и честная ссылка на них не дефект. Прежняя граница совпадала с
+// обходом, из-за чего правда называлась «файла нет в этом репозитории»; каталоги
+// сборки и скрытые (`.next`, `.git`, `.agents`) исключаем: их в поставке нет, и
+// вести в них ссылка не должна.
+const DOT_OR_SKIP = (name: string) => SKIP_DIRS.has(name) || name.startsWith(".");
+const REF_EXT = /\.(ts|tsx|css|prisma|json|md|mjs)$/;
+
+function walkTree(absDir: string, acc: string[] = []): string[] {
+  for (const ent of fs.readdirSync(absDir, { withFileTypes: true })) {
+    const full = path.join(absDir, ent.name);
+    if (ent.isDirectory()) {
+      if (!DOT_OR_SKIP(ent.name)) walkTree(full, acc);
+    } else if (REF_EXT.test(ent.name)) acc.push(full);
+  }
+  return acc;
+}
+
+const TARGETS = walkTree(ROOT)
+  .map((f) => path.relative(ROOT, f).replace(/\\/g, "/"))
+  .sort();
+const TARGET_SET = new Set(TARGETS);
+
 const TOKEN = /[^A-Za-z0-9_.[\]:/-]+/;
 // Имя обязано содержать хотя бы один «словесный» символ: `.ts:12` — не цитата.
 const REF = /^((?:[\w.[\]/-]*\w)\.(?:ts|tsx|css|prisma|json|md|mjs)):(\d+)(?:-(\d+))?$/;
@@ -69,10 +94,10 @@ function refViolations(rel: string, text: string): string[] {
   const bad: string[] = [];
   const resolve = (target: string): string | null => {
     const clean = target.replace(/^\//, "");
-    if (SOURCES.includes(clean)) return clean;
+    if (TARGET_SET.has(clean)) return clean;
     const sibling = path.posix.join(path.dirname(rel), clean);
-    if (SOURCES.includes(sibling)) return sibling;
-    const matches = SOURCES.filter((r) => r === clean || r.endsWith(`/${clean}`));
+    if (TARGET_SET.has(sibling)) return sibling;
+    const matches = TARGETS.filter((r) => r === clean || r.endsWith(`/${clean}`));
     return matches.length === 1 ? matches[0] : null;
   };
 
@@ -163,6 +188,14 @@ describe("ссылки «файл:строка» в комментариях в�
     expect(skewLine, "окно расхождения часов не найдено").toBeGreaterThan(0);
 
     const MISSING = `zz-${"ghost"}-file.ts`;
+    // Разрешение шире обхода: ссылка на файл вне src/tests/e2e обязана сходиться,
+    // а выход за его длины — по-прежнему краснеть. Без этой пары расширяющий
+    // список TARGETs мог бы молча остаться пустым и вернуть прежнюю ложь.
+    const OUTSIDE = TARGETS.find((t) => !SOURCES.includes(t) && t.startsWith("scripts/"));
+    expect(OUTSIDE, "вне обхода нет ни одного файла — множество целей схлопнулось").toBeTruthy();
+    const outsideLines = read(OUTSIDE!).split(/\r?\n/);
+    const outsideLive = outsideLines.findIndex((l) => l.trim() !== "" && !CLOSER.test(l.trim())) + 1;
+    expect(outsideLive, "в файле вне обхода нет живой строки").toBeGreaterThan(0);
     const probes: Array<[string, number]> = [
       [`// нет такого файла: ${MISSING}:5`, 1],
       [`// вне файла: ${file}:100000`, 1],
@@ -170,6 +203,8 @@ describe("ссылки «файл:строка» в комментариях в�
       [`// на скобку: ${file}:${closerAt}`, 1],
       [`// константа WEBHOOK_MAX_SKEW_MS — ${file}:${skewLine + 40}`, 1],
       [`// константа WEBHOOK_MAX_SKEW_MS — ${file}:${skewLine}`, 0],
+      [`// файл вне обхода, но из дерева: ${OUTSIDE}:${outsideLive}`, 0],
+      [`// файл вне обхода, строка вне файла: ${OUTSIDE}:${outsideLines.length + 1}`, 1],
     ];
     for (const [sample, expected] of probes) {
       const found = refViolations("tests/unit/probe.ts", sample);

@@ -7,6 +7,7 @@ import type { UserRole } from "@/generated/prisma/client"
 export async function resetDb() {
   await prisma.invoiceItem.deleteMany()
   await prisma.invoice.deleteMany()
+  await prisma.invoiceSequence.deleteMany()
   await prisma.activity.deleteMany()
   await prisma.task.deleteMany()
   await prisma.project.deleteMany()

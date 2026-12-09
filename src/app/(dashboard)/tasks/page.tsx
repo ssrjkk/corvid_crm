@@ -16,7 +16,7 @@ import { FilterSheet } from "@/components/filter-sheet"
 import { StatusBadge } from "@/components/status-badge"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { TaskEditor } from "@/components/task-editor"
-import { Plus, Calendar, CheckCircle2, Clock, LayoutList, Download, Trash2 } from "lucide-react"
+import { Plus, Calendar, CheckCircle2, Clock, LayoutList, Download, Trash2, UserRound } from "lucide-react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { toast } from "sonner"
@@ -35,6 +35,9 @@ import { ListPagination } from "@/components/list-pagination"
 // Метки фильтра = метки бейджа = заголовки колонок доски (taskStatusLabels).
 const taskStatusOptions = statusFilterItems(taskStatusLabels)
 
+/** Select не принимает пустое значение; «не назначен» отправляется как null. */
+const UNASSIGNED = "NONE"
+
 export default function TasksPage() {
   const { canWrite, canDelete } = usePermissions()
   const [open, setOpen] = useState(false)
@@ -45,9 +48,16 @@ export default function TasksPage() {
   const [priorityFilter, setPriorityFilter] = useState("ALL")
   const [dueFrom, setDueFrom] = useState("")
   const [dueTo, setDueTo] = useState("")
+  const [assigneeId, setAssigneeId] = useState(UNASSIGNED)
   const [skip, setSkip] = useState(0)
 
   const utils = trpc.useUtils()
+  // Исполнитель выбирается из активных сотрудников (src/server/routers/users.ts
+  // → `assignable`): справочник нужен только когда форма открыта.
+  const { data: directory, isError: usersFailed } = trpc.users.assignable.useQuery(undefined, {
+    enabled: open,
+    placeholderData: undefined,
+  })
   // Фильтры уходят на сервер (W4): срок режется по каноническому date-only дню,
   // как его печатает карточка, а пустой срок из выборки выпадает и без фильтра.
   const listInput = {
@@ -68,6 +78,7 @@ export default function TasksPage() {
       setTitle("")
       setDescription("")
       setDueDate("")
+      setAssigneeId(UNASSIGNED)
       toast.success("Задача создана")
     },
     onError: (err) => {
@@ -97,11 +108,21 @@ export default function TasksPage() {
       title,
       description: description || undefined,
       dueDate: dueDate || undefined,
+      // Поле уходит только когда справочник реально загружен: «Не назначен» при
+      // упавшем `users.assignable` — это незнание, а не выбор пользователя.
+      ...(directory && !usersFailed && assigneeId !== UNASSIGNED
+        ? { assigneeId }
+        : {}),
     })
   }
 
   // Лейблы/тон статуса и приоритета — только из @/lib/labels.ts (taskStatusLabels,
   // priorityLabels, priorityToneClass). Локальных копий мапов здесь нет.
+
+  const assigneeItems = Object.fromEntries([
+    [UNASSIGNED, "Не назначен"],
+    ...(directory?.items ?? []).map((user) => [user.id, user.name]),
+  ])
 
   const activeFilterCount = [
     statusFilter !== "ALL",
@@ -259,6 +280,38 @@ export default function TasksPage() {
                   <Label htmlFor="dueDate">Срок выполнения</Label>
                   <Input id="dueDate" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
                 </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="task-create-assignee">Исполнитель</Label>
+                  <Select
+                    value={assigneeId}
+                    onValueChange={(next: string) => setAssigneeId(next)}
+                    items={assigneeItems}
+                    disabled={usersFailed || !directory}
+                  >
+                    <SelectTrigger id="task-create-assignee" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(assigneeItems).map(([value, label]) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {usersFailed ? (
+                    <p className="text-xs text-muted-foreground">
+                      Сотрудники не загрузились — задачу создайте без исполнителя и назначьте позже.
+                    </p>
+                  ) : (
+                    directory && directory.total > directory.items.length && (
+                      <p className="text-xs text-muted-foreground">
+                        Показаны {directory.items.length} из {directory.total} активных сотрудников —
+                        назначить можно только из списка выше.
+                      </p>
+                    )
+                  )}
+                </div>
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={createTask.isPending}>
@@ -347,6 +400,14 @@ export default function TasksPage() {
                   {/* flex-элемент без min-w-0 не сжимается ниже min-content, а в
                       min-content «break-word» не участвует — неделимое название
                       сделки на 390px распирало карточку до scrollWidth 497. */}
+                  {task.assignee && (
+                    <span className="flex min-w-0 items-center gap-1">
+                      <UserRound className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        Исполнитель: {task.assignee.name}
+                      </span>
+                    </span>
+                  )}
                   {task.deal && (
                     <span className="min-w-0 [overflow-wrap:anywhere]">
                       Сделка: {task.deal.title}

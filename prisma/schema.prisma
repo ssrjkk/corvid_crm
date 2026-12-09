@@ -20,6 +20,10 @@ model User {
   // Fail-safe: публичная регистрация закрыта, роли выдаёт администратор.
   // Даже если новый пользователь появится в обход UI, он не станет ADMIN.
   role          UserRole  @default(VIEWER)
+  // Отключение админом: история CRM сохраняется, доступ теряется. Флаг
+  // читается в `src/server/context.ts` на каждом запросе, поэтому уже
+  // выданная сессия перестаёт действовать, даже если её строка ещё жива.
+  disabledAt    DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   sessions      Session[]
@@ -202,6 +206,10 @@ model Invoice {
   issueDate DateTime      @default(now())
   dueDate   DateTime?
   paidAt    DateTime?
+  issuedAt  DateTime?
+  clientNameSnapshot    String?
+  clientEmailSnapshot   String?
+  clientAddressSnapshot String?
   currency  String        @default("RUB")
   // Итог хранится, а не пересчитывается на каждый рендер (W4): список, печать
   // и сводка считают одно и то же число. Пишется только из invoices.create.
@@ -222,6 +230,12 @@ model Invoice {
   @@index([dealId])
   @@index([createdAt])
   @@index([status])
+}
+
+// Единственная строка (id = 1); не сбрасывается при удалении черновиков.
+model InvoiceSequence {
+  id        Int    @id @default(1)
+  lastValue BigInt @default(0)
 }
 
 model InvoiceItem {
@@ -281,6 +295,14 @@ model Task {
   @@index([dealId])
   @@index([projectId])
   @@index([assigneeId])
+  // Список задач фильтруется по статусу и сортируется по статусу + сроку + id
+  // (`tasks.getAll`: `orderBy: [status, dueDate, id]`). Без композитного индекса
+  // страница на 10 000 задач читалась полной таблицей и сортировалась во
+  // временном дереве; FK-индексы выше этому не помогают. `id` в индексе нужен
+  // отдельно: `ORDER BY` третей частью идёт текстовый `id`, и без него SQLite
+  // оставлял «USE TEMP B-TREE FOR LAST TERM OF ORDER BY» (замер в
+  // tests/server/task-index.test.ts).
+  @@index([status, dueDate, id])
 }
 
 enum TaskStatus {

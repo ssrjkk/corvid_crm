@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { TRPCError } from "@trpc/server"
 import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import {
@@ -9,15 +10,15 @@ import {
   customFieldValuesSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
-import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
-import { createdAtWindow } from "../filters"
-import { exportRequestSchema, instantRangeSchema, listPageSchema } from "../validation"
+import { authorSelect, buildExport, listPage, withCustomFieldColumns } from "../list-query"
+import { createdAtWindow, searchOr } from "../filters"
+import { exportRequestSchema, instantRangeSchema, listPageSchema, searchSchema } from "../validation"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone } from "@/lib/labels"
 import { CustomEntityType } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
 
-const contactsFilterSchema = instantRangeSchema.extend({ companyId: z.string().optional() })
+const contactsFilterSchema = instantRangeSchema.extend({ companyId: z.string().optional(), search: searchSchema })
 
 const contactsListSchema = listPageSchema.merge(contactsFilterSchema)
 
@@ -28,7 +29,9 @@ function contactsWhere(
   input: z.infer<typeof contactsFilterSchema> | undefined,
 ): Prisma.ContactWhereInput {
   const createdAt = createdAtWindow(input ?? {})
+  const terms = input?.search?.trim().split(/\s+/).filter(Boolean) ?? []
   return {
+    ...(terms.length ? { AND: terms.map((term) => ({ OR: searchOr(term, ["firstName", "lastName", "email"]) })) } : {}),
     // «Все компании» приходит как отсутствие поля, а не как пустая строка.
     ...(input?.companyId ? { companyId: input.companyId } : {}),
     ...(createdAt ? { createdAt } : {}),
@@ -97,7 +100,7 @@ export const contactsRouter = router({
             orderBy: { createdAt: "desc" },
           },
           activities: {
-            include: { user: true, deal: true },
+            include: { user: { select: authorSelect }, deal: true },
             orderBy: { createdAt: "desc" },
           },
           // V33: кастомные поля контакта — в порядке, заданном админом.
@@ -123,10 +126,8 @@ export const contactsRouter = router({
     )
     .mutation(async ({ input }) => {
       const { fields, ...data } = input
-      const rows = fields
-        ? await resolveFieldValues(CustomEntityType.CONTACT, fields)
-        : []
       return prisma.$transaction(async (tx) => {
+        const rows = fields ? await resolveFieldValues(CustomEntityType.CONTACT, fields, tx) : []
         const contact = await tx.contact.create({ data })
         if (rows.length > 0) {
           await tx.contactFieldValue.createMany({
@@ -141,6 +142,7 @@ export const contactsRouter = router({
     .input(
       z.object({
         id: z.string(),
+        expectedUpdatedAt: z.date(),
         firstName: requiredText("имя контакта").optional(),
         lastName: shortTextSchema,
         email: emailSchema,
@@ -152,12 +154,24 @@ export const contactsRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { id, fields, ...data } = input
-      const rows = fields
-        ? await resolveFieldValues(CustomEntityType.CONTACT, fields)
-        : null
+      const { id, expectedUpdatedAt, fields, ...data } = input
       return prisma.$transaction(async (tx) => {
-        const contact = await tx.contact.update({ where: { id }, data })
+        const current = await tx.contact.findUnique({ where: { id } })
+        if (!current) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Контакт не найден — обновите страницу" })
+        }
+        const changed = "Контакт уже изменён. Откройте его заново и повторите правку."
+        if (current.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+          throw new TRPCError({ code: "CONFLICT", message: changed })
+        }
+        const rows = fields ? await resolveFieldValues(CustomEntityType.CONTACT, fields, tx) : null
+        const updated = await tx.contact.updateMany({
+          where: { id, updatedAt: expectedUpdatedAt },
+          data: { ...data, updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)) },
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: changed })
+        }
         if (rows) {
           await tx.contactFieldValue.deleteMany({ where: { contactId: id } })
           if (rows.length > 0) {
@@ -166,7 +180,7 @@ export const contactsRouter = router({
             })
           }
         }
-        return contact
+        return tx.contact.findUniqueOrThrow({ where: { id } })
       })
     }),
 

@@ -4,7 +4,7 @@ import { router, authedProcedure, adminProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { ProjectStatus } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
-import { buildExport, listPage } from "../list-query"
+import { assigneeSelect, buildExport, listPage } from "../list-query"
 import { utcDayWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone, isoDateOnly, projectStatusLabels } from "@/lib/labels"
@@ -96,7 +96,10 @@ export const projectsRouter = router({
         where: { id: input.id },
         include: {
           deal: { include: { company: true, contact: true } },
-          tasks: { include: { assignee: true }, orderBy: { createdAt: "desc" } },
+          tasks: {
+            include: { assignee: { select: assigneeSelect } },
+            orderBy: { createdAt: "desc" },
+          },
         },
       })
     }),

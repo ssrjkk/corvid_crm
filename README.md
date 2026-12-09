@@ -77,9 +77,30 @@ SQLite runs in WAL mode. Do not copy only `dev.db` while the application is runn
 npm run db:backup
 ```
 
-The script checkpoints WAL, copies the database, verifies the copy and rotates old
-snapshots. Restore by stopping the server and replacing `dev.db` with a verified
-backup.
+The script copies the database with the SQLite online backup API (it reads through the
+WAL, so no checkpoint of the running application is needed), normalizes the copy to a
+single-file `journal_mode=DELETE` database, proves it is usable (`quick_check` on the copy
+plus a table/row-count comparison against the snapshot taken in the same read transaction)
+and publishes it atomically using a hard link that cannot overwrite an existing name
+(the backup filesystem must support hard links). Same-second suffixes `-002`, `-003`
+increase monotonically and participate in retention ordering. CLI backup/rotation runs
+are serialized; `BACKUP_KEEP` must be a safe positive integer before any deletion.
+
+```bash
+npm run db:restore backups/corvid-20261207-140320.db --force
+```
+
+Stop every process using the database before restoring. The copy must use DELETE journal
+mode, pass integrity/foreign-key checks, and contain Corvid's initial migration and tables.
+The application holds a shared SQLite lease in `<DATABASE_PATH>.access.db`; restore holds
+an exclusive lease throughout replacement and verification. Never remove that lease file
+while a process is running. Older application versions and external SQLite tools do not
+participate in this protocol and must be stopped separately.
+
+Restore validates staging and saves the current target before atomic replacement without
+pre-deleting the main file. Leftover sidecars are removed, then the installed file's schema
+counts and SHA-256 are verified. Failed final verification triggers rollback; a failed
+rollback reports the saved safety-copy path. Existing targets require explicit `--force`.
 
 ## Stack
 
@@ -89,9 +110,14 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
 ## Security
 
 - Server-side role guards; the UI is not a trust boundary.
-- Any environment fails closed without `BETTER_AUTH_SECRET` — there is no
-  default secret in the code, so a build that would sign session cookies with a
-  string from this repository cannot start silently (#186).
+- Every environment requires `BETTER_AUTH_SECRET` with at least 32 characters
+  and no whitespace; invalid secrets fail at module initialization. Generate a
+  random secret (`npx auth secret`), not a memorable or repository-supplied value.
+- Production requires an explicit, valid absolute `BETTER_AUTH_URL`, without
+  credentials, query or fragment. HTTPS is required except for HTTP loopback
+  (`localhost`, `127.0.0.0/8`, `[::1]`) used by local `next start`. Only development
+  and tests default to `http://localhost:3000`. Trusted origins are fixed to the
+  configured URL's origin, never reflected from `Host` or `x-forwarded-proto`.
 - Security headers are pinned by an E2E test that compares the live
   `Content-Security-Policy` for equality with `CSP_HEADER` in `next.config.ts`, not for a
   substring. The policy is `default-src 'self'; script-src 'self' 'unsafe-inline';
@@ -120,12 +146,22 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
   database, and failure-only Playwright artifacts (#186). `high/critical = 0` in
   both slices; the dev-only ESLint chain keeps one low minimatch advisory
   (GHSA-3924-r96c-gp9w), which the CI threshold deliberately does not fail on.
-- Request flow is capped with fixed windows and no new dependency: 30/min per
-  address on `/api/webhooks/verso`, 1200/min on `/api/trpc/*`. The tRPC number is
-  measured, not guessed — a full authenticated tour of 13 sections issues 14
-  requests / 35 procedures in 14.1 s (`.evidence/corvid-w5/measure-trpc.json`).
-  The key is the `x-forwarded-for` address, which the client writes itself: this
-  is a per-source ceiling, not authentication.
+- Request flow uses process-local fixed 60-second windows: the webhook allows
+  30 requests per client key and 200 globally, before HMAC verification; tRPC
+  allows 1200 procedure calls per key and 6000 globally, before `getSession`.
+  A tRPC batch costs `max(1, info.calls.length)` from the v11 adapter, not one
+  unit for the entire batch. Normal UI batching remains enabled; rejected
+  attempts also spend the global budget. Exhaustion uses the Russian tRPC
+  `TOO_MANY_REQUESTS` response (HTTP 429). Both global windows are stored outside
+  the bounded per-key map and cannot be evicted by client-key churn. These are
+  per-process protections, reset on restart, not a shared multi-replica limit.
+- IP headers are ignored by default: clients share the `unknown` key. Optional
+  `TRUSTED_PROXY_IP_HEADER` accepts only `x-real-ip` or `x-forwarded-for`; other
+  nonempty values are rejected. Enable it only behind a trusted proxy with no
+  direct client access to the app. The proxy must overwrite `x-real-ip` or
+  append the real peer address on the right of `x-forwarded-for`. Only the
+  selected header is read (rightmost nonempty IP for XFF); absent or invalid IPs
+  use `unknown`, with no fallback to another header. This is not authentication.
 
 ## Deployment
 

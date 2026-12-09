@@ -45,6 +45,7 @@ describe("contacts.update", () => {
   it("меняет поля", async () => {
     const updated = await admin.contacts.update({
       id: contactId,
+      expectedUpdatedAt: (await admin.contacts.getById({ id: contactId }))!.updatedAt,
       firstName: "Мария-2",
       position: "CTO",
     })
@@ -53,12 +54,20 @@ describe("contacts.update", () => {
   })
 
   it("открепляет компанию через null companyId", async () => {
-    const detached = await admin.contacts.update({ id: contactId, companyId: null })
+    const detached = await admin.contacts.update({
+      id: contactId,
+      expectedUpdatedAt: (await admin.contacts.getById({ id: contactId }))!.updatedAt,
+      companyId: null,
+    })
     expect(detached.companyId).toBeNull()
   })
 
   it("VIEWER не может обновлять", async () => {
-    await expect(viewer.contacts.update({ id: contactId, firstName: "Хакер" })).rejects.toMatchObject({
+    await expect(viewer.contacts.update({
+      id: contactId,
+      expectedUpdatedAt: (await admin.contacts.getById({ id: contactId }))!.updatedAt,
+      firstName: "Хакер",
+    })).rejects.toMatchObject({
       code: "FORBIDDEN",
     })
   })

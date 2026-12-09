@@ -20,7 +20,6 @@ import {
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { PICKER_INPUT } from "@/lib/list-limits"
 
 const quickLinks = [
   { href: "/dashboard", label: "Дашборд", icon: LayoutDashboard },
@@ -53,6 +52,11 @@ const quickLinks = [
 export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
+  const [querySearch, setQuerySearch] = useState("")
+  useEffect(() => {
+    const timer = setTimeout(() => setQuerySearch(search.trim()), 200)
+    return () => clearTimeout(timer)
+  }, [search])
   const [resultCount, setResultCount] = useState(0)
   // Вооружается выбором пункта (#171), гасится фокусом на новой странице.
   const [focusArmed, setFocusArmed] = useState(false)
@@ -63,17 +67,19 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
   const openerRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Палитра ищет по полной странице (W4): `LIST_PAGE_MAX` записей на тип — больше
-  // в одном выпадающем списке никто не пролистает, а тащить весь массив нельзя.
-  const { data: dealPage, isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery(PICKER_INPUT, { enabled: open })
-  const { data: contactPage, isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery(PICKER_INPUT, { enabled: open })
-  const { data: companyPage, isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery(PICKER_INPUT, { enabled: open })
-  const { data: invoicePage, isError: invoicesFailed, refetch: refetchInvoices } = trpc.invoices.getAll.useQuery(PICKER_INPUT, { enabled: open })
-  const deals = useMemo(() => dealPage?.items ?? [], [dealPage])
-  const contacts = useMemo(() => contactPage?.items ?? [], [contactPage])
-  const companies = useMemo(() => companyPage?.items ?? [], [companyPage])
-  const invoices = useMemo(() => invoicePage?.items ?? [], [invoicePage])
+  const searchInput = { take: 20, skip: 0, search: querySearch || undefined }
+  const queryOptions = { enabled: open, placeholderData: undefined }
+  const { data: dealPage, isLoading: dealsLoading, isError: dealsFailed, refetch: refetchDeals } = trpc.deals.getAll.useQuery(searchInput, queryOptions)
+  const { data: contactPage, isLoading: contactsLoading, isError: contactsFailed, refetch: refetchContacts } = trpc.contacts.getAll.useQuery(searchInput, queryOptions)
+  const { data: companyPage, isLoading: companiesLoading, isError: companiesFailed, refetch: refetchCompanies } = trpc.companies.getAll.useQuery(searchInput, queryOptions)
+  const { data: invoicePage, isLoading: invoicesLoading, isError: invoicesFailed, refetch: refetchInvoices } = trpc.invoices.getAll.useQuery(searchInput, queryOptions)
+  const searchPending = querySearch !== search.trim() || dealsLoading || contactsLoading || companiesLoading || invoicesLoading
+  const deals = useMemo(() => searchPending ? [] : dealPage?.items ?? [], [dealPage, searchPending])
+  const contacts = useMemo(() => searchPending ? [] : contactPage?.items ?? [], [contactPage, searchPending])
+  const companies = useMemo(() => searchPending ? [] : companyPage?.items ?? [], [companyPage, searchPending])
+  const invoices = useMemo(() => searchPending ? [] : invoicePage?.items ?? [], [invoicePage, searchPending])
   const searchFailed = dealsFailed || contactsFailed || companiesFailed || invoicesFailed
+  const hasMore = [dealPage, contactPage, companyPage, invoicePage].some((page) => page && page.total > page.items.length)
 
   const openPalette = useCallback(() => {
     // «Куда вернуться» — то, что было в фокусе, а не всегда триггер: палитру
@@ -82,6 +88,7 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
     openerRef.current =
       active instanceof HTMLElement && active !== document.body ? active : triggerRef.current
     setSearch("")
+    setQuerySearch("")
     setOpen(true)
   }, [])
 
@@ -126,10 +133,10 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
   const emptyLabel =
     searchFailed && hasQuery
       ? "Нет совпадений в разделах навигации: данные для поиска не загрузились"
-      : "Ничего не найдено"
+      : searchPending ? "Поиск…" : "Ничего не найдено"
   const liveStatus = !open
     ? ""
-    : resultCount > 0
+    : searchPending ? "Поиск…" : resultCount > 0
       ? `Результатов: ${resultCount}`
       : hasQuery
         ? emptyLabel
@@ -361,6 +368,9 @@ export function CommandMenu({ onNavigate }: { onNavigate?: () => void }) {
                 </Command.Group>
               )}
             </Command.List>
+            {!searchPending && !searchFailed && hasMore && (
+              <p className="border-t px-3 py-2 text-xs text-muted-foreground">Показаны первые 20 совпадений каждого типа. Уточните запрос.</p>
+            )}
           </Command>
         </DialogContent>
       </Dialog>

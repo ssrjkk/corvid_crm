@@ -36,7 +36,7 @@ function PendingMoney() {
   return <div className="text-2xl font-bold tabular-nums text-muted-foreground">—</div>
 }
 
-function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
+function CreateInvoiceDialog({ onCreated }: { onCreated: () => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [companyId, setCompanyId] = useState("none")
   const [contactId, setContactId] = useState("none")
@@ -72,9 +72,9 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
   )
 
   const create = trpc.invoices.create.useMutation({
-    onSuccess: () => {
+    onSuccess: async () => {
+      await onCreated()
       toast.success("Счёт создан")
-      onCreated()
       setOpen(false)
       setItems([{ ...emptyItem }])
       setNote("")
@@ -89,6 +89,7 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault()
+    if (create.isPending) return
     const validItems = items
       .filter((item) => item.name.trim() !== "")
       .map((item) => ({
@@ -275,7 +276,7 @@ function CreateInvoiceDialog({ onCreated }: { onCreated: () => void }) {
 }
 
 export default function InvoicesPage() {
-  const { canDelete } = usePermissions()
+  const { canWrite, canDelete } = usePermissions()
   const [skip, setSkip] = useState(0)
   // Список — страница (W4), сводка — по всей таблице: иначе карточка
   // «Выставлено» считала бы только экран.
@@ -304,22 +305,28 @@ export default function InvoicesPage() {
   const invoices = data?.items ?? []
   const total = data?.total ?? 0
   const utils = trpc.useUtils()
+  const invalidateInvoices = async (id?: string) => {
+    await Promise.all([
+      utils.invoices.getById.invalidate(id ? { id } : undefined),
+      utils.invoices.getAll.invalidate(),
+      utils.invoices.summary.invalidate(),
+    ])
+  }
   const updateStatus = trpc.invoices.updateStatus.useMutation({
-    onSuccess: () => {
-      refetch()
-      utils.invoices.summary.invalidate()
+    onSuccess: async (_invoice, { id }) => {
+      await invalidateInvoices(id)
       toast.success("Статус счёта обновлён")
     },
     onError: (error) => toast.error(error.message),
   })
   const remove = trpc.invoices.delete.useMutation({
-    onSuccess: () => {
-      refetch()
-      utils.invoices.summary.invalidate()
+    onSuccess: async (_invoice, { id }) => {
+      await invalidateInvoices(id)
       toast.success("Счёт удалён")
     },
     onError: (error) => toast.error(error.message),
   })
+  const mutationPending = updateStatus.isPending || remove.isPending
 
   // Валюты не смешиваются (V29): сводки группируются по коду валюты,
   // основная (большая) сумма — первой строкой.
@@ -353,14 +360,15 @@ export default function InvoicesPage() {
           <h1 className="text-3xl font-bold tracking-tight">Счета</h1>
           <p className="text-muted-foreground">Выставление счетов и оплата по проектам</p>
         </div>
-        <CreateInvoiceDialog
-          onCreated={() => {
-            refetch()
-            refetchSummary()
-            // Новый счёт — на первой странице; с третьей его не видно.
-            setSkip(0)
-          }}
-        />
+        {canWrite && (
+          <CreateInvoiceDialog
+            onCreated={async () => {
+              await invalidateInvoices()
+              // Новый счёт — на первой странице; с третьей его не видно.
+              setSkip(0)
+            }}
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
@@ -440,7 +448,9 @@ export default function InvoicesPage() {
                         {inv.number}
                       </Link>
                       <div className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                        {inv.company?.name ?? inv.contact ? [inv.company?.name, inv.contact ? `${inv.contact.firstName} ${inv.contact.lastName ?? ""}`.trim() : null].filter(Boolean).join(" · ") : "Без клиента"}
+                        {inv.status === "DRAFT"
+                          ? [inv.company?.name, inv.contact ? `${inv.contact.firstName} ${inv.contact.lastName ?? ""}`.trim() : null].filter(Boolean).join(" · ") || "Без клиента"
+                          : inv.clientNameSnapshot ?? "Без клиента"}
                         {inv.dueDate ? ` · до ${formatDateOnly(inv.dueDate)}` : ""}
                       </div>
                     </div>
@@ -449,23 +459,30 @@ export default function InvoicesPage() {
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge kind="invoice" status={inv.status} />
-                      {inv.status !== "SENT" && inv.status !== "PAID" && (
-                        <Button size="sm" variant="outline" onClick={() => updateStatus.mutate({ id: inv.id, status: "SENT" })}>
+                      {canWrite && inv.status === "DRAFT" && (
+                        <Button size="sm" variant="outline" disabled={mutationPending} onClick={() => updateStatus.mutate({ id: inv.id, status: "SENT" })}>
                           Выставить
                         </Button>
                       )}
-                      {inv.status !== "PAID" && (
-                        <Button size="sm" variant="outline" onClick={() => updateStatus.mutate({ id: inv.id, status: "PAID" })}>
-                          Отметить оплаченным
-                        </Button>
+                      {canWrite && (inv.status === "DRAFT" || inv.status === "SENT") && (
+                        <>
+                          <Button size="sm" variant="outline" disabled={mutationPending} onClick={() => updateStatus.mutate({ id: inv.id, status: "PAID" })}>
+                            Отметить оплаченным
+                          </Button>
+                          <Button size="sm" variant="ghost" disabled={mutationPending} onClick={() => updateStatus.mutate({ id: inv.id, status: "CANCELLED" })}>
+                            Отменить счёт
+                          </Button>
+                        </>
                       )}
-                      {canDelete && (
+                      {canDelete && inv.status === "DRAFT" && (
                         <ConfirmDelete
-                          subject="счёт"
+                          subject="черновик счёта"
                           name={inv.number}
-                          detail="Позиции счёта будут удалены вместе с ним."
-                          onConfirm={() => remove.mutate({ id: inv.id })}
-                          isPending={remove.isPending}
+                          detail="Позиции счёта будут удалены вместе с ним. Номер не будет использован повторно."
+                          onConfirm={() => {
+                            if (!mutationPending) remove.mutate({ id: inv.id })
+                          }}
+                          isPending={mutationPending}
                           size="icon"
                           ariaLabel={`Удалить ${inv.number}`}
                         >

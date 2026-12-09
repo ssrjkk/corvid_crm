@@ -10,14 +10,15 @@ import {
   instantRangeSchema,
   listPageSchema,
   moneySchema,
+  searchSchema,
   optionalText,
   optionalNullableTagsSchema,
   tagsSchema,
   titleSchema,
 } from "../validation"
 import { resolveFieldValues } from "../custom-fields"
-import { buildExport, listPage, withCustomFieldColumns } from "../list-query"
-import { createdAtWindow, valueWindow } from "../filters"
+import { assigneeSelect, authorSelect, buildExport, listPage, ownerSelect, withCustomFieldColumns } from "../list-query"
+import { createdAtWindow, searchOr, valueWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dealStatusLabels, dayKeyInZone } from "@/lib/labels"
 import { roundMoney } from "@/lib/money"
@@ -31,7 +32,7 @@ import type { Prisma } from "@/generated/prisma/client"
  */
 const dealsFilterSchema = instantRangeSchema
   .merge(amountRangeSchema)
-  .extend({ status: z.nativeEnum(DealStatus).optional() })
+  .extend({ status: z.nativeEnum(DealStatus).optional(), search: searchSchema })
 
 const dealsListSchema = listPageSchema.merge(dealsFilterSchema)
 
@@ -41,16 +42,45 @@ const dealsExportSchema = dealsFilterSchema.merge(exportRequestSchema)
 function dealsWhere(input: z.infer<typeof dealsFilterSchema> | undefined): Prisma.DealWhereInput {
   const createdAt = createdAtWindow(input ?? {})
   const value = valueWindow(input ?? {})
+  const matches = searchOr(input?.search, ["title"])
   return {
+    ...(matches ? { OR: [...matches, { company: { OR: searchOr(input?.search, ["name"]) } }] } : {}),
     ...(input?.status ? { status: input.status } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(value ? { value } : {}),
   }
 }
 
-/** Статус сделки, который задаёт тип этапа (OPEN/WON/LOST). */
-function statusForStage(kind: StageKind): "OPEN" | "WON" | "LOST" {
-  return kind === StageKind.WON ? "WON" : kind === StageKind.LOST ? "LOST" : "OPEN"
+function stateForStage(
+  kind: StageKind | null,
+  previous?: { status: DealStatus; closedAt: Date | null },
+) {
+  const status = kind ?? DealStatus.OPEN
+  return {
+    status,
+    closedAt: status === DealStatus.OPEN
+      ? null
+      : previous?.status === status ? previous.closedAt : new Date(),
+  }
+}
+
+async function findStage(tx: Prisma.TransactionClient, stageId: string | null) {
+  if (stageId === null) return null
+  const stage = await tx.pipelineStage.findUnique({ where: { id: stageId } })
+  if (!stage) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Этап не найден — обновите страницу" })
+  }
+  return stage
+}
+
+const DEAL_CHANGED = "Сделка уже изменена. Откройте её заново и повторите правку."
+
+async function findDeal(tx: Prisma.TransactionClient, id: string) {
+  const deal = await tx.deal.findUnique({ where: { id }, include: { stage: true } })
+  if (!deal) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Сделка не найдена — обновите страницу" })
+  }
+  return deal
 }
 
 export const dealsRouter = router({
@@ -65,7 +95,7 @@ export const dealsRouter = router({
             stage: true,
             company: true,
             contact: true,
-            owner: true,
+            owner: { select: ownerSelect },
             _count: {
               select: { tasks: true, activities: true },
             },
@@ -122,18 +152,18 @@ export const dealsRouter = router({
           stage: true,
           company: true,
           contact: true,
-          owner: true,
+          owner: { select: ownerSelect },
           // Значения кастомных полей — в порядке, заданном админом.
           customFields: {
             orderBy: { field: { order: "asc" } },
             include: { field: true },
           },
           tasks: {
-            include: { assignee: true },
+            include: { assignee: { select: assigneeSelect } },
             orderBy: { createdAt: "desc" },
           },
           activities: {
-            include: { user: true, contact: true },
+            include: { user: { select: authorSelect }, contact: true },
             orderBy: { createdAt: "desc" },
           },
           project: true,
@@ -150,43 +180,23 @@ export const dealsRouter = router({
         currency: defaultCurrencySchema,
         companyId: z.string().optional(),
         contactId: z.string().optional(),
-        stageId: z.string().optional(),
+        stageId: z.string().nullable().optional(),
         tags: tagsSchema,
         fields: customFieldValuesSchema.optional(),
       })
     )
     .mutation(async ({ input }) => {
       const { fields, ...data } = input
-      let stageId = data.stageId
-      if (!stageId) {
-        // Put new deals on the first pipeline stage so they show up on the board.
-        const firstStage = await prisma.pipelineStage.findFirst({ orderBy: { order: "asc" } })
-        stageId = firstStage?.id
-      }
-      const stage = stageId
-        ? await prisma.pipelineStage.findUnique({ where: { id: stageId } })
-        : null
-      if (stageId && !stage) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Этап не найден — обновите страницу",
-        })
-      }
-      // Сделка, созданная сразу в успешном/провальном этапе, не должна
-      // оставаться OPEN: статус и closedAt выводятся из типа этапа.
-      const status = stage ? statusForStage(stage.kind) : "OPEN"
-      // Значения проверяются до записи; транзакция откатывает сделку целиком,
-      // если хоть одно значение невалидно — «полусделка» невозможна.
-      const rows = fields
-        ? await resolveFieldValues(CustomEntityType.DEAL, fields)
-        : []
       return prisma.$transaction(async (tx) => {
+        const stage = data.stageId === undefined
+          ? await tx.pipelineStage.findFirst({ orderBy: { order: "asc" } })
+          : await findStage(tx, data.stageId)
+        const rows = fields ? await resolveFieldValues(CustomEntityType.DEAL, fields, tx) : []
         const deal = await tx.deal.create({
           data: {
             ...data,
-            stageId,
-            status,
-            closedAt: status === "OPEN" ? null : new Date(),
+            stageId: stage?.id ?? null,
+            ...stateForStage(stage?.kind ?? null),
           },
           include: {
             stage: true,
@@ -207,6 +217,7 @@ export const dealsRouter = router({
     .input(
       z.object({
         id: z.string(),
+        expectedUpdatedAt: z.date(),
         title: titleSchema.optional(),
         description: optionalText(),
         value: moneySchema.optional(),
@@ -221,14 +232,27 @@ export const dealsRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { id, fields, ...data } = input
-      // fields: undefined — не трогаем значения (CSV-импорт и точечные правки
-      // полей не присылают его); массив — заменить целиком.
-      const rows = fields
-        ? await resolveFieldValues(CustomEntityType.DEAL, fields)
-        : null
+      const { id, expectedUpdatedAt, fields, ...data } = input
       return prisma.$transaction(async (tx) => {
-        const deal = await tx.deal.update({ where: { id }, data })
+        const previous = await findDeal(tx, id)
+        if (previous.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+          throw new TRPCError({ code: "CONFLICT", message: DEAL_CHANGED })
+        }
+        const state = data.stageId === undefined
+          ? {}
+          : stateForStage((await findStage(tx, data.stageId))?.kind ?? null, previous)
+        const rows = fields ? await resolveFieldValues(CustomEntityType.DEAL, fields, tx) : null
+        const updated = await tx.deal.updateMany({
+          where: { id, updatedAt: expectedUpdatedAt },
+          data: {
+            ...data,
+            ...state,
+            updatedAt: new Date(Math.max(Date.now(), previous.updatedAt.getTime() + 1)),
+          },
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: DEAL_CHANGED })
+        }
         if (rows) {
           await tx.dealFieldValue.deleteMany({ where: { dealId: id } })
           if (rows.length > 0) {
@@ -237,64 +261,57 @@ export const dealsRouter = router({
             })
           }
         }
-        return deal
+        return tx.deal.findUniqueOrThrow({ where: { id } })
       })
     }),
 
   updateStage: authedProcedure
-    .input(z.object({ id: z.string(), stageId: z.string() }))
+    .input(z.object({ id: z.string(), stageId: z.string().nullable() }))
     .mutation(async ({ input }) => {
-      const stage = await prisma.pipelineStage.findUnique({ where: { id: input.stageId } })
-      if (!stage) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Этап не найден — обновите страницу" })
-      }
-      const status = statusForStage(stage.kind)
-      return prisma.deal.update({
-        where: { id: input.id },
-        data: {
-          stageId: input.stageId,
-          status,
-          closedAt: status === "OPEN" ? null : new Date(),
-        },
+      return prisma.$transaction(async (tx) => {
+        const deal = await findDeal(tx, input.id)
+        const stage = await findStage(tx, input.stageId)
+        const updated = await tx.deal.updateMany({
+          where: { id: input.id, updatedAt: deal.updatedAt },
+          data: {
+            stageId: input.stageId,
+            ...stateForStage(stage?.kind ?? null, deal),
+            updatedAt: new Date(Math.max(Date.now(), deal.updatedAt.getTime() + 1)),
+          },
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: DEAL_CHANGED })
+        }
+        return tx.deal.findUniqueOrThrow({ where: { id: input.id } })
       })
     }),
 
-  /**
-   * Ручная смена статуса из списка/карточки. Держим доску согласованной:
-   * WON/LOST переносит сделку в первый этап соответствующего типа, OPEN —
-   * обратно в первый обычный этап (если он есть).
-   */
   updateStatus: authedProcedure
     .input(z.object({ id: z.string(), status: z.enum(["OPEN", "WON", "LOST"]) }))
     .mutation(async ({ input }) => {
-      const deal = await prisma.deal.findUnique({
-        where: { id: input.id },
-        select: { id: true, stage: { select: { kind: true } } },
-      })
-      if (!deal) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Сделка не найдена — обновите страницу" })
-      }
-      const targetKind =
-        input.status === "WON"
-          ? StageKind.WON
-          : input.status === "LOST"
-            ? StageKind.LOST
-            : StageKind.OPEN
-      const targetStage =
-        deal.stage?.kind === targetKind
-          ? undefined
-          : await prisma.pipelineStage.findFirst({
-              where: { kind: targetKind },
+      return prisma.$transaction(async (tx) => {
+        const deal = await findDeal(tx, input.id)
+        const targetStage = deal.stage?.kind === input.status
+          ? deal.stage
+          : await tx.pipelineStage.findFirst({
+              where: { kind: input.status },
               orderBy: { order: "asc" },
-              select: { id: true },
             })
-      return prisma.deal.update({
-        where: { id: input.id },
-        data: {
-          status: input.status,
-          ...(targetStage ? { stageId: targetStage.id } : {}),
-          closedAt: input.status !== "OPEN" ? new Date() : null,
-        },
+        if (!targetStage) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Нет этапа для выбранного статуса — настройте воронку" })
+        }
+        const updated = await tx.deal.updateMany({
+          where: { id: input.id, updatedAt: deal.updatedAt },
+          data: {
+            stageId: targetStage.id,
+            ...stateForStage(targetStage.kind, deal),
+            updatedAt: new Date(Math.max(Date.now(), deal.updatedAt.getTime() + 1)),
+          },
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: DEAL_CHANGED })
+        }
+        return tx.deal.findUniqueOrThrow({ where: { id: input.id } })
       })
     }),
 

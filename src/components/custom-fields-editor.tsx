@@ -66,17 +66,15 @@ export function CustomFieldsEditor({
 
         if (field.type === "SELECT") {
           const options = fieldOptions(field.options)
-          // Сентинел «none» — как у этапов: пустая строка в Base UI Select
-          // неотличима от «ничего не выбрано».
           return (
             <div key={field.id} className="grid gap-2">
               {label}
               <Select
-                value={value === "" ? "none" : value}
-                onValueChange={(next: string) => setValue(field.id, next === "none" ? "" : next)}
+                value={value === "" ? "none" : `value:${value}`}
+                onValueChange={(next: string) => setValue(field.id, next === "none" ? "" : next.slice(6))}
                 items={{
                   none: "Не указано",
-                  ...Object.fromEntries(options.map((option) => [option, option])),
+                  ...Object.fromEntries(options.map((option) => [`value:${option}`, option])),
                 }}
               >
                 <SelectTrigger id={id} className="w-full">
@@ -85,7 +83,7 @@ export function CustomFieldsEditor({
                 <SelectContent>
                   <SelectItem value="none">Не указано</SelectItem>
                   {options.map((option) => (
-                    <SelectItem key={option} value={option}>
+                    <SelectItem key={option} value={`value:${option}`}>
                       {option}
                     </SelectItem>
                   ))}

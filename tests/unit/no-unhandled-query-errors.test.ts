@@ -18,17 +18,21 @@ import path from "node:path"
  */
 
 const SRC = path.join(process.cwd(), "src")
-// Только вызов хука: `useUtils()`/`useMutation()` сюда не попадают, и это
-// намеренно — мутации уже показывают ошибку тостом через trpcToastMessage.
+// Только вызов хука: `useUtils()` сюда не попадает, а `useMutation()` проверяется
+// отдельно — у мутаций свой слой (глобальная `mutationCache`, см. ниже).
 const USES_QUERY = /\.useQuery\s*\(/
 const HANDLES_ERROR = /\bisError\b|<QueryError\b/
+const USES_MUTATION = /\.useMutation\s*\(/
+// Глобальная сеть отказов мутаций: без неё вызов без своего `onError` молчит.
+const MUTATION_NET = /mutationCache:\s*new\s+MutationCache\s*\(/
+const MUTATION_DECISION = /decideMutationError\s*\(/
 
-function walk(dir: string): string[] {
+function walk(dir: string, ext = /\.tsx$/): string[] {
   const out: string[] = []
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) out.push(...walk(full))
-    else if (/\.tsx$/.test(entry.name)) out.push(full)
+    if (entry.isDirectory()) out.push(...walk(full, ext))
+    else if (ext.test(entry.name)) out.push(full)
   }
   return out
 }
@@ -61,5 +65,55 @@ describe("гейт: каждый экран с запросом различае
       if (!HANDLES_ERROR.test(source)) offenders.push(rel(file))
     }
     expect(offenders).toEqual([])
+  })
+})
+
+/**
+ * Тот же класс лжи, но на мутациях (волна F): до появления `mutationCache`
+ * отказ `tasks.updateStatus` выглядел ровно как успешное действие — строка
+ * оставалась в прежнем статусе, и экран не говорил ничего.
+ *
+ * Честная граница слоя (замер по исходникам `src`): вызовов `useMutation` — 49,
+ * из них 46 имеют свой `onError` и показывают отказ сами. На глобальную сеть
+ * остаются опираться 3 вызова (сделки и настройки). То есть сеть — не «единственный
+ * слой», а подстраховка для тех, у кого нет локальной ветки, и механизм, который
+ * обязан НЕ дублировать тост там, где ветка есть. Поэтому проверяется не
+ * добросовестность каждого вызова (её меряет `mutation-error`), а целостность
+ * самого слоя: единственный `QueryClient` собран с `mutationCache`, и решение об
+ * отказе вынесено в чистую функцию.
+ */
+describe("гейт: отказы мутаций покрыты глобальной сетью", () => {
+  const provider = path.join(SRC, "lib", "trpc", "provider.tsx")
+  const mutationFiles = files.filter((file) => USES_MUTATION.test(fs.readFileSync(file, "utf8")))
+  const NEW_CLIENT = /new QueryClient\(/
+  // `.ts` тоже: клиент равным образом заводится в модуле без JSX, и проверка,
+  // видящая только `.tsx`, на таком пропуске молчала бы (замерено мутацией).
+  const codeFiles = walk(SRC, /\.tsx?$/)
+
+  it("обход действительно видит вызовы мутаций", () => {
+    expect(mutationFiles.length).toBeGreaterThanOrEqual(10)
+    expect(mutationFiles.map(rel)).toContain("app/(dashboard)/tasks/page.tsx")
+  })
+
+  it("провайдер строит клиент с mutationCache и общим решением об ошибке", () => {
+    const source = fs.readFileSync(provider, "utf8")
+    expect(source).toMatch(MUTATION_NET)
+    expect(source).toMatch(MUTATION_DECISION)
+  })
+
+  it("клиент собирается в одном месте: второй QueryClient без сети не обходит гейт", () => {
+    const builders = codeFiles.filter((file) => NEW_CLIENT.test(fs.readFileSync(file, "utf8")))
+    expect(builders.map(rel), "кто-то собрал QueryClient мимо провайдера").toEqual([
+      "lib/trpc/provider.tsx",
+    ])
+  })
+
+  it("детектор сети ловит её отсутствие (самопроверка)", () => {
+    expect(MUTATION_NET.test("new QueryClient({ queryCache: new QueryCache({}) })")).toBe(false)
+    expect(MUTATION_NET.test("mutationCache: new MutationCache({ onError })")).toBe(true)
+    expect(MUTATION_DECISION.test("const decision = decideMutationError(error, true)")).toBe(true)
+    expect(MUTATION_DECISION.test("toast.error(error.message)")).toBe(false)
+    expect(NEW_CLIENT.test("export function createTrpcQueryClient(navigate) {")).toBe(false)
+    expect(NEW_CLIENT.test("const client = new QueryClient({})")).toBe(true)
   })
 })

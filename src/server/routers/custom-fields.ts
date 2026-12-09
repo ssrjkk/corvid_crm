@@ -159,6 +159,56 @@ export const customFieldsRouter = router({
       return prisma.customField.findMany({ orderBy: [{ order: "asc" }, { createdAt: "asc" }] })
     }),
 
+  /**
+   * Сдвиг на одного соседа без полного списка id. `reorder` честен (неполный
+   * список отклоняется), но форма настроек знает только первую страницу, и на
+   * списке длиннее страницы её кнопки «выше/ниже» гарантированно упёрлись бы в
+   * «Список полей устарел». Здесь клиент называет поле и направление — остальное
+   * решает сервер внутри одной транзакции.
+   *
+   * Номера переставляются как позиции отсортированной последовательности, а не
+   * свапом двух значений `order`: у полей, созданных с одинаковым `order`, свап
+   * оставил бы дубль, и список показал бы прежний порядок.
+   */
+  move: adminProcedure
+    .input(
+      z.object({
+        entityType: entityTypeSchema,
+        id: z.string().min(1, "Нужен id поля"),
+        direction: z.union([z.literal(-1), z.literal(1)]),
+      })
+    )
+    .mutation(async ({ input }) => {
+      return prisma.$transaction(async (tx) => {
+        const rows = await tx.customField.findMany({
+          where: { entityType: input.entityType },
+          select: { id: true, order: true },
+          orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        })
+        const index = rows.findIndex((row) => row.id === input.id)
+        if (index < 0) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Поле уже удалено — обновите страницу",
+          })
+        }
+        const target = index + input.direction
+        if (target < 0 || target >= rows.length) {
+          return { changed: false, total: rows.length }
+        }
+        const sequence = rows.slice()
+        ;[sequence[index], sequence[target]] = [sequence[target], sequence[index]]
+        await Promise.all(
+          sequence.flatMap((row, position) =>
+            row.order === position
+              ? []
+              : [tx.customField.update({ where: { id: row.id }, data: { order: position } })]
+          )
+        )
+        return { changed: true, total: rows.length }
+      })
+    }),
+
   /** Удаление каскадом убирает и сохранённые значения (FK onDelete: Cascade). */
   delete: adminProcedure.input(z.object({ id: z.string() })).mutation(async ({ input }) => {
     const field = await prisma.customField.findUnique({

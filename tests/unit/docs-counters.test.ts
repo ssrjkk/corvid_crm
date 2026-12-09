@@ -939,6 +939,17 @@ describe("числа в PROMPT.md равны дереву", () => {
     ).toBe(targets.length);
   });
 
+  it("число @@index в схеме равно заявленному в PROMPT.md", () => {
+    // Класс дефекта: миграция с новым индексом легла в дерево, PROMPT.md остался
+    // на прежнем замере, и ни один гейт этого не заметил — «замер grep -c» был
+    // только словами.
+    const live = (read(path.join("prisma", "schema.prisma")).match(/@@index\(/g) ?? []).length;
+    expect(live, "в схеме нет ни одного @@index — правь гейт").toBeGreaterThan(0);
+    const claim = PROMPT_DOC.match(/Индексы: (\d+) `@@index`/);
+    expect(claim, "в PROMPT.md нет строки «Индексы: N `@@index`» — правь гейт").toBeTruthy();
+    expect(Number(claim![1]), `PROMPT.md заявляет ${claim![1]} @@index, в схеме ${live}`).toBe(live);
+  });
+
   it("гейт PROMPT.md ловит подсаженные числа (самопроверка)", () => {
     const liveGetAll = PROCEDURES.filter((p) => p.endsWith(".getAll")).length;
     const plantedGetAll = PROMPT_DOC.replace(/^- (\d+)(?= \S+ `getAll`)/m, `- ${liveGetAll + 33}`);
@@ -956,6 +967,13 @@ describe("числа в PROMPT.md равны дереву", () => {
       [...plantedPages.matchAll(a11yPagesReG)].map((m) => Number(m[1]))[0],
       "детектор a11y-страниц не увидел подсаженное число",
     ).toBe(seenPages[0] + 5);
+
+    const liveIndexes = (read(path.join("prisma", "schema.prisma")).match(/@@index\(/g) ?? []).length;
+    const plantedIndexes = PROMPT_DOC.replace(/Индексы: \d+(?= `@@index`)/, `Индексы: ${liveIndexes + 7}`);
+    expect(
+      Number(plantedIndexes.match(/Индексы: (\d+) `@@index`/)![1]),
+      "детектор @@index не увидел подсаженное число",
+    ).toBe(liveIndexes + 7);
   });
 });
 

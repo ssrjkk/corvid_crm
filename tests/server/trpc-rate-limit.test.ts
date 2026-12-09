@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TRPCError } from "@trpc/server"
 import { getHTTPStatusCodeFromError } from "@trpc/server/http"
 import { RATE_LIMIT_MESSAGE, TRPC_WINDOW, resetRateLimits } from "@/lib/rate-limit"
@@ -24,7 +24,10 @@ vi.mock("next/headers", () => ({
 
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }))
 
+afterEach(() => vi.unstubAllEnvs())
+
 beforeEach(() => {
+  vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-forwarded-for")
   resetRateLimits()
   getSession.mockClear()
   clientIp.value = "203.0.113.1"

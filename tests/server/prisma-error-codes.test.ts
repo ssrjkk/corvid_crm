@@ -31,10 +31,10 @@ describe("чужой/несуществующий id — ожидаемый ис
   it("update/delete по удалённой записи → NOT_FOUND", async () => {
     const caller = makeCaller("ADMIN")
     const cases: Array<Promise<unknown>> = [
-      caller.deals.update({ id: STALE, title: "Х" }),
+      caller.deals.update({ id: STALE, expectedUpdatedAt: new Date(0), title: "Х" }),
       caller.deals.delete({ id: STALE }),
-      caller.companies.update({ id: STALE, name: "Х" }),
-      caller.contacts.update({ id: STALE, firstName: "Х" }),
+      caller.companies.update({ id: STALE, expectedUpdatedAt: new Date(0), name: "Х" }),
+      caller.contacts.update({ id: STALE, expectedUpdatedAt: new Date(0), firstName: "Х" }),
       caller.invoices.updateStatus({ id: STALE, status: "SENT" }),
     ]
     const codes = await Promise.all(

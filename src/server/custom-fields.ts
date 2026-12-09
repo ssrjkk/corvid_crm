@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server"
 import { CustomEntityType, CustomFieldType } from "@/generated/prisma/client"
-import { prisma } from "@/lib/prisma"
+import type { Prisma } from "@/generated/prisma/client"
 import { fieldOptions } from "@/lib/custom-fields"
+import { isoDaySchema } from "./validation"
 
 /**
  * V32 «Универсальность»: нормализация значений кастомных полей.
@@ -50,7 +51,7 @@ export function normalizeFieldValue(field: CustomFieldDef, raw: string): string 
     }
 
     case "DATE": {
-      if (Number.isNaN(new Date(value).getTime())) {
+      if (!isoDaySchema.safeParse(value).success) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Некорректная дата" })
       }
       // Храним как ввёл пользователь («2026-11-17») — без сдвига часовых поясов.
@@ -74,12 +75,13 @@ export function normalizeFieldValue(field: CustomFieldDef, raw: string): string 
  */
 export async function resolveFieldValues(
   entityType: CustomEntityType,
-  rawFields: { fieldId: string; value: string }[]
+  rawFields: { fieldId: string; value: string }[],
+  tx: Prisma.TransactionClient,
 ) {
   const filled = rawFields.filter((f) => f.value.trim() !== "")
   if (filled.length === 0) return []
   const ids = Array.from(new Set(filled.map((f) => f.fieldId)))
-  const defs = await prisma.customField.findMany({
+  const defs = await tx.customField.findMany({
     where: { id: { in: ids }, entityType },
   })
   if (defs.length !== ids.length) {
