@@ -79,11 +79,21 @@ const baseUser = {
 /**
  * Вызывает роутер от имени пользователя с заданной ролью.
  * Контент-то же самое, что выдаёт createContext для живой сессии.
+ *
+ * `sessionId` нужен личным действиям аккаунта: смена пароля и «выйти везде»
+ * обязаны сохранить текущую сессию и отозвать остальные. Без него (как в
+ * остальных тестах) резолвер видит контекст без сессии и отзывает все.
  */
-export function makeCaller(role: UserRole | "ANON" = "ADMIN") {
+export function makeCaller(
+  role: UserRole | "ANON" = "ADMIN",
+  options: { sessionId?: string } = {},
+) {
   const factory = createCallerFactory(appRouter)
   if (role === "ANON") return factory({ user: null } as unknown as Context)
   return factory({
     user: { ...baseUser, role },
+    session: options.sessionId
+      ? ({ session: { id: options.sessionId }, user: { ...baseUser, role } } as unknown)
+      : null,
   } as unknown as Context)
 }

@@ -89,6 +89,14 @@ const enforceWriteAccess = t.middleware(({ ctx, type, next }) => {
 // Every read requires a session; mutations additionally require MANAGER or ADMIN.
 export const protectedProcedure = base.use(requireUser).use(enforceWriteAccess)
 
+/**
+ * Личные действия аккаунта, доступные любой роли: смена собственного пароля и
+ * завершение чужих сессий. Это не запись в CRM, поэтому правило «VIEWER только
+ * читает» здесь неприменимо — иначе наблюдатель не смог бы даже сменить
+ * выданный администратором пароль.
+ */
+export const accountProcedure = base.use(requireUser)
+
 // Имя publicProcedure удалено намеренно: оно звучало как "без авторизации",
 // хотя всегда требовало сессию. Читать/писать могут только залогиненные;
 // мутации — только MANAGER/ADMIN (см. enforceWriteAccess выше).
