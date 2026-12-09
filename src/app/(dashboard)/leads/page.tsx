@@ -303,14 +303,19 @@ function LeadCard({
                   id={`lead-status-${index}`}
                   aria-label={`Статус заявки: ${title}`}
                   className="w-44"
-                  disabled={pending}
+                  disabled={
+                    pending ||
+                    (lead.status === "CONVERTED" && Boolean(lead.contactId || lead.dealId))
+                  }
                 >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="NEW">Новая</SelectItem>
                   <SelectItem value="QUALIFIED">Квалифицирована</SelectItem>
-                  <SelectItem value="CONVERTED">Конвертирована</SelectItem>
+                  {/* CONVERTED ставится только кнопкой «В сделку»: он означает
+                      живые contactId/dealId, а не пожелание менеджера. */}
+                  <SelectItem value="CONVERTED" disabled>Конвертирована</SelectItem>
                   <SelectItem value="LOST">Отклонена</SelectItem>
                 </SelectContent>
               </Select>

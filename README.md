@@ -43,12 +43,14 @@ npm run dev
 npm run db:seed-demo
 ```
 
-Set `DATABASE_URL`, `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` in `.env`.
+Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` and (in production) `SETUP_TOKEN` in `.env`.
 Public sign-up is disabled in `src/lib/auth.ts` (`emailAndPassword.disableSignUp = true`):
 `POST /api/auth/sign-up/email` answers `400 EMAIL_PASSWORD_SIGN_UP_DISABLED` and creates
 no session. While the database has no users, `/sign-up` is the first-run wizard: two anonymous
-procedures — `onboarding.status`, reporting `{ needsSetup }` (the database is empty, and no record
+procedures — `onboarding.status`, reporting `{ needsSetup, setupTokenRequired }` (the database is empty, and no record
 is exposed), and `onboarding.createFirstAdmin`, which creates the first ADMIN in one transaction.
+In production the wizard additionally requires `SETUP_TOKEN` (at least 24 characters, compared
+through a SHA-256 hash with `timingSafeEqual`); without it the wizard is closed.
 After that the wizard is closed for good; ADMIN creates employees in Settings with an explicit role
 (VIEWER by default). Corvid is single-tenant by data — rows are not filtered by owner, so an account opened by any visitor
 would read every deal, invoice and contact. Demo accounts are seeded straight through Prisma

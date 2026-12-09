@@ -22,7 +22,8 @@ import { createdAtWindow, searchOr, valueWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dealStatusLabels, dayKeyInZone } from "@/lib/labels"
 import { roundMoney } from "@/lib/money"
-import { CustomEntityType, DealStatus, StageKind } from "@/generated/prisma/client"
+import { stateForStage } from "../deal-state"
+import { CustomEntityType, DealStatus } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
 
 /**
@@ -48,19 +49,6 @@ function dealsWhere(input: z.infer<typeof dealsFilterSchema> | undefined): Prism
     ...(input?.status ? { status: input.status } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(value ? { value } : {}),
-  }
-}
-
-function stateForStage(
-  kind: StageKind | null,
-  previous?: { status: DealStatus; closedAt: Date | null },
-) {
-  const status = kind ?? DealStatus.OPEN
-  return {
-    status,
-    closedAt: status === DealStatus.OPEN
-      ? null
-      : previous?.status === status ? previous.closedAt : new Date(),
   }
 }
 

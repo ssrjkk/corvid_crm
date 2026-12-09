@@ -60,6 +60,7 @@ npm install
 #   DATABASE_URL="file:./dev.db"
 #   BETTER_AUTH_SECRET="сгенерируй: npx auth secret"
 #   BETTER_AUTH_URL="http://localhost:3000"
+#   SETUP_TOKEN="сгенерируй: openssl rand -base64 24"  # обязателен в production
 
 npx prisma migrate dev
 npm run dev          # → http://localhost:3000 (в другом терминале:)
@@ -70,8 +71,11 @@ npm run db:seed-demo # демо-аккаунты (test@corvid.dev / viewer@corvi
 `emailAndPassword.disableSignUp = true`, поэтому `POST /api/auth/sign-up/email`
 отвечает `400 EMAIL_PASSWORD_SIGN_UP_DISABLED` и сессию не создаёт. Пока в базе
 нет ни одного пользователя, `/sign-up` работает как мастер первого запуска:
-анонимных tRPC-процедур две: `onboarding.status` (отдаёт `{ needsSetup }` — «база ещё пуста», ни одной записи наружу) и `onboarding.createFirstAdmin`, которая внутри транзакции
-проверяет, что пользователей ноль, и создаёт первого ADMIN. После этого мастер
+анонимных tRPC-процедур две: `onboarding.status` (отдаёт `{ needsSetup, setupTokenRequired }` — «база ещё пуста», ни одной записи наружу) и `onboarding.createFirstAdmin`, которая внутри транзакции
+проверяет, что пользователей ноль, и создаёт первого ADMIN. В production она
+дополнительно требует `SETUP_TOKEN` (минимум 24 символа, сравнение с хэшем
+через `timingSafeEqual`): без него мастер закрыт, иначе первый посетитель
+свежего публичного URL стал бы администратором. После этого мастер
 закрыт навсегда, а сотрудников создаёт ADMIN в «Настройках» с явной ролью
 (по умолчанию VIEWER). Причина: corvid однопользовательский по данным — ни одна
 tRPC-процедура не фильтрует записи по автору, поэтому аккаунт, созданный кем
@@ -82,9 +86,9 @@ tRPC-процедура не фильтрует записи по автору, 
 без CI — ожидается уже запущенный `npm run start`. Демо-аккаунты: `npm run db:seed-demo`
 сеет ОБА аккаунта идемпотентно (админ test@corvid.dev и зритель viewer@corvid.dev) — оба `Test12345!`.
 
-## Качество: 956 vitest + 85 e2e, всё зелёное
+## Качество: 962 vitest + 85 e2e, всё зелёное
 
-- **Vitest:** 90 файлов / 956 тестов
+- **Vitest:** 90 файлов / 962 тестов
 - **tRPC:** 14 роутеров / 70 процедур
 - **Playwright:** 10 файлов (8 специй + 2 setup) / 85 тестов
 

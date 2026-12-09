@@ -85,6 +85,41 @@ describe("leads.setStatus", () => {
       expect(String((e as { message: string }).message)).not.toMatch(/expected|received/i)
     }
   })
+
+  it("CONVERTED нельзя поставить вручную — только конвертацией", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await seedLead()
+    await expect(
+      caller.leads.setStatus({ id: lead.id, status: "CONVERTED" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } }).then((l) => l.status)).toBe(
+      "NEW"
+    )
+  })
+
+  it("конвертированную заявку нельзя вернуть в работу", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await seedIntake()
+    await caller.leads.convert({ id: lead.id })
+
+    await expect(
+      caller.leads.setStatus({ id: lead.id, status: "QUALIFIED" })
+    ).rejects.toMatchObject({ code: "CONFLICT" })
+    const stored = await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })
+    expect(stored.status).toBe("CONVERTED")
+    expect(stored.contactId).not.toBeNull()
+    expect(stored.dealId).not.toBeNull()
+
+    // onDelete: SetNull обнуляет ссылки; CONVERTED без обеих записей — уже не
+    // конверсия, и вернуть заявку в работу обязано быть можно. Иначе e2e-очистка
+    // и владелец, удаливший контакт и сделку, застряли бы навсегда.
+    await prisma.deal.delete({ where: { id: stored.dealId! } })
+    await prisma.contact.delete({ where: { id: stored.contactId! } })
+    const reopened = await caller.leads.setStatus({ id: lead.id, status: "NEW" })
+    expect(reopened.status).toBe("NEW")
+    expect(reopened.contactId).toBeNull()
+    expect(reopened.dealId).toBeNull()
+  })
 })
 
 /** Заявка без следов конвертации — чистый вход для leads.convert. */
@@ -243,5 +278,48 @@ describe("leads.convert", () => {
     const lead = await seedIntake()
     await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "FORBIDDEN" })
     expect(await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } }).then((l) => l.status)).toBe("NEW")
+  })
+
+  it("две одновременные конвертации дают ровно одну сделку и один контакт", async () => {
+    const caller = makeCaller("ADMIN")
+    const lead = await seedIntake({ email: "race@example.ru" })
+    const deals = await prisma.deal.count()
+    const contacts = await prisma.contact.count()
+
+    // Проверка «уже конвертирован» до транзакции обещала бы защиту, которой
+    // нет: оба запроса прочитали бы NEW. Захват условным updateMany внутри
+    // транзакции — единственное место, где второй запрос обязан увидеть 0.
+    const results = await Promise.allSettled([
+      caller.leads.convert({ id: lead.id }),
+      caller.leads.convert({ id: lead.id }),
+    ])
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1)
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected"
+    )
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0].reason).toMatchObject({ code: "CONFLICT" })
+
+    expect(await prisma.deal.count(), "гонка породила лишнюю сделку").toBe(deals + 1)
+    expect(await prisma.contact.count(), "гонка породила лишний контакт").toBe(contacts + 1)
+    const stored = await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })
+    expect(stored.status).toBe("CONVERTED")
+    expect(stored.contactId).not.toBeNull()
+    expect(stored.dealId).not.toBeNull()
+  })
+
+  it("WON-этап первым даёт сделке WON и closedAt, а не OPEN", async () => {
+    const caller = makeCaller("ADMIN")
+    const won = await prisma.pipelineStage.create({
+      data: { name: "Сразу успех", kind: "WON", order: -1, color: "#000000" },
+    })
+    const lead = await seedIntake({ email: "won-stage@example.ru" })
+
+    const converted = await caller.leads.convert({ id: lead.id })
+
+    expect(converted.deal?.stageId).toBe(won.id)
+    expect(converted.deal?.status).toBe("WON")
+    expect(converted.deal?.closedAt).not.toBeNull()
   })
 })
