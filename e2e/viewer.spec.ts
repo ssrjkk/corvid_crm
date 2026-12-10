@@ -90,6 +90,58 @@ test.describe("Роль VIEWER: только чтение", () => {
     await expect(page.getByText("Новый этап")).toHaveCount(0)
   })
 
+  test("безопасность: VIEWER меняет свой пароль, а отзыв сессий просит подтверждение", async ({
+    page,
+  }) => {
+    await page.goto("/settings")
+    await expect(
+      page.locator('[data-slot="card-title"]').filter({ hasText: "Безопасность" }),
+    ).toBeVisible()
+
+    const currentInput = page.getByLabel("Текущий пароль")
+    const newInput = page.getByLabel("Новый пароль", { exact: true })
+    const repeatInput = page.getByLabel("Повторите новый")
+    const submit = page.getByRole("button", { name: "Сменить пароль" })
+
+    const changePassword = async (current: string, next: string) => {
+      await currentInput.fill(current)
+      await newInput.fill(next)
+      await repeatInput.fill(next)
+      await submit.click()
+    }
+
+    // Неверный текущий пароль обязан отказывать до записи: успех очищает все
+    // три поля, ошибка оставляет значения — это и есть признак завершения.
+    await changePassword("WrongPassword123", "TempViewer123!")
+    await expect(page.getByText("Текущий пароль неверен")).toBeVisible()
+    await expect(currentInput).toHaveValue("WrongPassword123")
+
+    let temporaryPassword = false
+    try {
+      // Меняем демо-пароль и возвращаем: спек не должен ломать setup-viewer
+      // повторного прогона. finally восстанавливает пароль, если упало между.
+      await changePassword("Test12345!", "TempViewer123!")
+      await expect(currentInput).toHaveValue("")
+      temporaryPassword = true
+      await expect(page.getByText(/^Пароль изменён/).first()).toBeVisible()
+
+      await changePassword("TempViewer123!", "Test12345!")
+      await expect(currentInput).toHaveValue("")
+      temporaryPassword = false
+
+      // Завершение остальных сессий — разрушительное действие, значит диалог.
+      await page.getByRole("button", { name: "Выйти на всех других устройствах" }).click()
+      await expect(page.getByRole("alertdialog")).toBeVisible()
+      await expect(page.getByText("Завершить все другие сессии?")).toBeVisible()
+      await page.getByRole("button", { name: "Отмена" }).click()
+      await expect(page.getByRole("alertdialog")).toHaveCount(0)
+    } finally {
+      if (temporaryPassword) {
+        await changePassword("TempViewer123!", "Test12345!").catch(() => {})
+      }
+    }
+  })
+
   test("волна 1: на всех шести поверхностях удаления нет, даже когда записи есть", async ({
     page,
   }) => {
