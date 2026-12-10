@@ -30,6 +30,9 @@ analytics in one application. The full Russian documentation is in
 - Command palette with global search.
 - Light and dark themes.
 - ADMIN, MANAGER and VIEWER roles.
+- Password change with current-password proof revokes every other session; an ADMIN can
+  reset an employee's password, which revokes all of that employee's sessions. "Sign out
+  everywhere" keeps the current session.
 
 ## Quick start
 

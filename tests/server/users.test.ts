@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
-import { verifyPassword } from "better-auth/crypto"
+import { hashPassword, verifyPassword } from "better-auth/crypto"
 import { prisma } from "@/lib/prisma"
 import { createCallerFactory, type Context } from "@/server/trpc"
 import { appRouter } from "@/server/routers/_app"
-import { makeCaller, resetDb } from "../helpers"
+import { makeCaller, resetDb, seedAuthor } from "../helpers"
 
 beforeAll(async () => {
   await resetDb()
@@ -223,5 +223,155 @@ describe("код установки первого администратора"
     })
     expect(created.role).toBe("ADMIN")
     expect(await prisma.user.count()).toBe(1)
+  })
+})
+
+/**
+ * Пароли и сессии (P0): смена своего пароля, сброс администратором и «выйти
+ * везде». Семь дней жизни cookie означают, что смена пароля без отзыва сессий
+ * не защищает: украденная вкладка продолжила бы работать со старым входом.
+ */
+describe("пароли и сессии", () => {
+  const CURRENT_SESSION = "session-current"
+  const OTHER_SESSION = "session-other"
+  const PASSWORD = "StrongPass123"
+  let targetId: string
+
+  beforeAll(async () => {
+    await resetDb()
+    await seedAuthor()
+    await prisma.account.create({
+      data: {
+        id: "account-test-user",
+        accountId: "test-user",
+        providerId: "credential",
+        userId: "test-user",
+        password: await hashPassword(PASSWORD),
+      },
+    })
+    await prisma.session.createMany({
+      data: [
+        {
+          id: CURRENT_SESSION,
+          token: "token-current",
+          userId: "test-user",
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+        {
+          id: OTHER_SESSION,
+          token: "token-other",
+          userId: "test-user",
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      ],
+    })
+    const target = await makeCaller("ADMIN").users.create({
+      name: "Сотрудник",
+      email: "target@example.com",
+      password: PASSWORD,
+    })
+    targetId = target.id
+  })
+
+  it("VIEWER меняет собственный пароль; неверный текущий отклоняется", async () => {
+    const viewer = makeCaller("VIEWER", { sessionId: CURRENT_SESSION })
+    await expect(
+      viewer.users.changePassword({
+        currentPassword: "wrong-password",
+        newPassword: "NewStrong456",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Текущий пароль неверен" })
+
+    const account = await prisma.account.findFirstOrThrow({
+      where: { userId: "test-user", providerId: "credential" },
+    })
+    expect(await verifyPassword({ hash: account.password!, password: PASSWORD })).toBe(true)
+
+    const result = await viewer.users.changePassword({
+      currentPassword: PASSWORD,
+      newPassword: "NewStrong456",
+    })
+
+    // Текущая сессия жива, чужая — отозвана: иначе смена пароля не выкидывает
+    // того, кто уже вошёл со старым.
+    expect(result.sessionsRevoked).toBe(1)
+    expect(await prisma.session.findUnique({ where: { id: CURRENT_SESSION } })).not.toBeNull()
+    expect(await prisma.session.findUnique({ where: { id: OTHER_SESSION } })).toBeNull()
+
+    const updated = await prisma.account.findFirstOrThrow({
+      where: { userId: "test-user", providerId: "credential" },
+    })
+    expect(await verifyPassword({ hash: updated.password!, password: "NewStrong456" })).toBe(true)
+    expect(await verifyPassword({ hash: updated.password!, password: PASSWORD })).toBe(false)
+  })
+
+  it("совпадающий новый пароль отклоняется без записи", async () => {
+    await expect(
+      makeCaller("VIEWER", { sessionId: CURRENT_SESSION }).users.changePassword({
+        currentPassword: "NewStrong456",
+        newPassword: "NewStrong456",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+  })
+
+  it("«выйти везде» доступно VIEWER и сохраняет текущую сессию", async () => {
+    await prisma.session.create({
+      data: {
+        id: "session-third",
+        token: "token-third",
+        userId: "test-user",
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    })
+    const result = await makeCaller("VIEWER", { sessionId: CURRENT_SESSION }).users.revokeSessions()
+    expect(result.sessionsRevoked).toBe(1)
+    expect(await prisma.session.findUnique({ where: { id: CURRENT_SESSION } })).not.toBeNull()
+    expect(await prisma.session.count({ where: { userId: "test-user" } })).toBe(1)
+
+    await expect(
+      makeCaller("ANON").users.revokeSessions()
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" })
+  })
+
+  it("сброс пароля — только ADMIN и не для себя", async () => {
+    await prisma.session.createMany({
+      data: [
+        {
+          id: "target-session-1",
+          token: "token-target-1",
+          userId: targetId,
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+        {
+          id: "target-session-2",
+          token: "token-target-2",
+          userId: targetId,
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      ],
+    })
+
+    await expect(
+      makeCaller("VIEWER").users.resetPassword({ id: targetId, password: "ResetPass789" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
+    await expect(
+      makeCaller("ADMIN").users.resetPassword({ id: "test-user", password: "ResetPass789" })
+    ).rejects.toMatchObject({ code: "CONFLICT" })
+    await expect(
+      makeCaller("ADMIN").users.resetPassword({ id: "ghost", password: "ResetPass789" })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
+
+    const result = await makeCaller("ADMIN").users.resetPassword({
+      id: targetId,
+      password: "ResetPass789",
+    })
+    expect(result).toMatchObject({ id: targetId, email: "target@example.com", sessionsRevoked: 2 })
+    expect(await prisma.session.count({ where: { userId: targetId } })).toBe(0)
+
+    const account = await prisma.account.findFirstOrThrow({
+      where: { userId: targetId, providerId: "credential" },
+    })
+    expect(await verifyPassword({ hash: account.password!, password: "ResetPass789" })).toBe(true)
+    expect(await verifyPassword({ hash: account.password!, password: PASSWORD })).toBe(false)
   })
 })

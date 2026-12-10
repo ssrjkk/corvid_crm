@@ -24,6 +24,12 @@ const queries = all.filter((p) => p.type === "query").map((p) => p.path)
 const ANON_PUBLIC = new Set(["onboarding.status", "onboarding.createFirstAdmin"])
 /** Список сотрудников содержит email и роли — это ADMIN-данные, не «чтение». */
 const VIEWER_ADMIN_ONLY_QUERIES = new Set(["users.list"])
+/**
+ * Личные действия аккаунта (смена своего пароля, завершение чужих сессий).
+ * Правило «VIEWER только читает» относится к CRM, а не к собственной учётной
+ * записи: иначе наблюдатель не смог бы сменить выданный ему пароль.
+ */
+const SELF_SERVICE_MUTATIONS = new Set(["users.changePassword", "users.revokeSessions"])
 
 function resolve(caller: unknown, path: string) {
   return path.split(".").reduce<unknown>(
@@ -89,7 +95,9 @@ describe("Матрица прав на всех процедурах appRouter",
   })
 
   it("VIEWER отклоняется на каждой мутации, но читает всё, кроме списка сотрудников", async () => {
-    const roleMutations = mutations.filter((p) => p !== "onboarding.createFirstAdmin")
+    const roleMutations = mutations.filter(
+      (p) => p !== "onboarding.createFirstAdmin" && !SELF_SERVICE_MUTATIONS.has(p),
+    )
     const check = await forbiddenRoles("VIEWER")(roleMutations)
     expect(check.leaked, `VIEWER смог записать: ${check.leaked.join(", ")}`).toEqual([])
     expect(check.wrongCode, `VIEWER отклонён не FORBIDDEN: ${JSON.stringify(check.wrongCode)}`).toEqual({})
@@ -177,6 +185,7 @@ describe("Матрица прав на всех процедурах appRouter",
         "projects.delete",
         "tasks.delete",
         "users.create",
+        "users.resetPassword",
         "users.setActive",
         "users.setRole",
       ].sort(),

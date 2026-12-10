@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server"
 import { z } from "zod"
-import { router, protectedProcedure, adminProcedure } from "../trpc"
+import { hashPassword, verifyPassword } from "better-auth/crypto"
+import { router, protectedProcedure, adminProcedure, accountProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { UserRole } from "@/generated/prisma/client"
 import { createManagedUser } from "../user-admin"
@@ -13,6 +14,22 @@ import { LIMITS, passwordSchema, requiredEmailSchema, requiredText } from "../va
  * список полный.
  */
 const ASSIGNABLE_MAX = 200
+
+/**
+ * Вход по паролю — единственный провайдер аккаунтов этой установки: и мастер
+ * первого запуска, и ADMIN, и seed-demo создают строку `credential`.
+ * Сброс/смена пароля ищут именно её, а не «первую попавшуюся» учётку OAuth.
+ */
+const CREDENTIAL_PROVIDER = "credential"
+const NO_PASSWORD_MESSAGE =
+  "У аккаунта не настроен вход по паролю — попросите администратора сбросить пароль"
+
+function credentialAccount(userId: string) {
+  return prisma.account.findFirst({
+    where: { userId, providerId: CREDENTIAL_PROVIDER },
+    select: { id: true, password: true },
+  })
+}
 
 /**
  * Пользователи и роли (V39 «Доступ»).
@@ -151,6 +168,112 @@ export const usersRouter = router({
       })
     )
     .mutation(async ({ input }) => createManagedUser(input)),
+
+  /**
+   * Смена собственного пароля. Старый пароль обязателен: сессии живут 7 дней,
+   * и украденная вкладка не должна давать смену пароля без знания текущего.
+   *
+   * Остальные сессии отзываются в той же транзакции: после смены пароля старая
+   * украденная сессия не должна доживать до истечения cookie. Текущая сессия
+   * остаётся, иначе пользователь выкинул бы сам себя на экран входа.
+   */
+  changePassword: accountProcedure
+    .input(
+      z.object({
+        currentPassword: z
+          .string()
+          .min(1, "Введите текущий пароль")
+          .max(128, "Пароль — не длиннее 128 символов"),
+        newPassword: passwordSchema,
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (input.currentPassword === input.newPassword) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Новый пароль совпадает с текущим — придумайте другой",
+        })
+      }
+      const account = await credentialAccount(ctx.user.id)
+      if (!account?.password) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: NO_PASSWORD_MESSAGE })
+      }
+      if (!(await verifyPassword({ hash: account.password, password: input.currentPassword }))) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Текущий пароль неверен" })
+      }
+
+      // Хеш считается до транзакции: scrypt намеренно медленный, и держать
+      // блокировку записи всё это время незачем.
+      const passwordHash = await hashPassword(input.newPassword)
+      const currentSessionId = ctx.session?.session.id
+      const revoked = await prisma.$transaction(async (tx) => {
+        await tx.account.update({ where: { id: account.id }, data: { password: passwordHash } })
+        return tx.session.deleteMany({
+          where: {
+            userId: ctx.user.id,
+            ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
+          },
+        })
+      })
+      return { sessionsRevoked: revoked.count }
+    }),
+
+  /**
+   * «Выйти на всех других устройствах». Текущая сессия остаётся: иначе кнопка
+   * внутри приложения выкидывала бы на /sign-in, что неотличимо от выхода.
+   */
+  revokeSessions: accountProcedure.mutation(async ({ ctx }) => {
+    const currentSessionId = ctx.session?.session.id
+    const revoked = await prisma.session.deleteMany({
+      where: {
+        userId: ctx.user.id,
+        ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
+      },
+    })
+    return { sessionsRevoked: revoked.count }
+  }),
+
+  /**
+   * Сброс пароля сотруднику администратором. Старый пароль не нужен и не
+   * показывается; все сессии сотрудника завершаются — иначе новый пароль не
+   * защищает от того, кто уже вошёл со старым.
+   *
+   * Собственный аккаунт сюда не пускается: администратор, забывший пароль, не
+   * сможет войти и позвать себя же. Свой пароль меняется через «Безопасность».
+   */
+  resetPassword: adminProcedure
+    .input(z.object({ id: z.string(), password: passwordSchema }))
+    .mutation(async ({ ctx, input }) => {
+      if (input.id === ctx.user.id) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Свой пароль меняйте в разделе «Безопасность» — сброс для себя не нужен",
+        })
+      }
+      const passwordHash = await hashPassword(input.password)
+      return prisma.$transaction(async (tx) => {
+        const target = await tx.user.findUnique({
+          where: { id: input.id },
+          select: { id: true, email: true },
+        })
+        if (!target) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Пользователь не найден — обновите страницу",
+          })
+        }
+        const account = await tx.account.findFirst({
+          where: { userId: target.id, providerId: CREDENTIAL_PROVIDER },
+          select: { id: true },
+        })
+        if (!account) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: NO_PASSWORD_MESSAGE })
+        }
+        await tx.account.update({ where: { id: account.id }, data: { password: passwordHash } })
+        const revoked = await tx.session.deleteMany({ where: { userId: target.id } })
+        return { id: target.id, email: target.email, sessionsRevoked: revoked.count }
+      })
+    }),
 
   setRole: adminProcedure
     .input(z.object({ id: z.string(), role: z.nativeEnum(UserRole) }))

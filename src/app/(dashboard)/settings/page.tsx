@@ -25,6 +25,7 @@ import { stageKindLabels, userRoleLabels } from "@/lib/labels"
 import type { CustomEntityType, CustomFieldType, StageKind, UserRole } from "@/generated/prisma/client"
 import { usePermissions } from "@/lib/use-permissions"
 import { ConfirmDelete } from "@/components/confirm-delete"
+import { ResetPasswordDialog } from "@/components/reset-password-dialog"
 import { PICKER_INPUT } from "@/lib/list-limits"
 
 export default function SettingsPage() {
@@ -242,6 +243,35 @@ export default function SettingsPage() {
     onError: (error) => toast.error(error.message),
   })
 
+  // ===== Безопасность собственного аккаунта (P0) =====
+  // Доступно любой роли: смена пароля — личное действие, а не запись в CRM.
+  const [currentPassword, setCurrentPassword] = useState("")
+  const [newPassword, setNewPassword] = useState("")
+  const [repeatPassword, setRepeatPassword] = useState("")
+
+  const changePassword = trpc.users.changePassword.useMutation({
+    onSuccess: (result) => {
+      setCurrentPassword("")
+      setNewPassword("")
+      setRepeatPassword("")
+      toast.success(
+        result.sessionsRevoked
+          ? `Пароль изменён, другие сессии завершены: ${result.sessionsRevoked}`
+          : "Пароль изменён",
+      )
+    },
+    onError: (error) => toast.error(error.message),
+  })
+  const revokeSessions = trpc.users.revokeSessions.useMutation({
+    onSuccess: (result) =>
+      toast.success(
+        result.sessionsRevoked
+          ? `Завершено сессий на других устройствах: ${result.sessionsRevoked}`
+          : "Других активных сессий не было",
+      ),
+    onError: (error) => toast.error(error.message),
+  })
+
   const moveField = (index: number, direction: -1 | 1) => {
     const field = fields[index]
     if (!field) return
@@ -272,7 +302,9 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Настройки</h1>
-        <p className="text-muted-foreground">Этапы воронки, поля и шаблоны бизнеса</p>
+        <p className="text-muted-foreground">
+          Этапы воронки, поля, доступ сотрудников и безопасность аккаунта
+        </p>
       </div>
 
       {canDelete && (
@@ -353,6 +385,87 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Безопасность</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            После смены пароля все остальные сессии завершаются: украденная вкладка не
+            доживёт до конца семидневного входа. Текущая сессия остаётся активной.
+          </p>
+          <form
+            className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (newPassword !== repeatPassword) {
+                toast.error("Новый пароль и подтверждение не совпадают")
+                return
+              }
+              changePassword.mutate({ currentPassword, newPassword })
+            }}
+          >
+            <div className="grid gap-2">
+              <Label htmlFor="password-current">Текущий пароль</Label>
+              <Input
+                id="password-current"
+                type="password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="password-new">Новый пароль</Label>
+              <Input
+                id="password-new"
+                type="password"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="password-repeat">Повторите новый</Label>
+              <Input
+                id="password-repeat"
+                type="password"
+                value={repeatPassword}
+                onChange={(event) => setRepeatPassword(event.target.value)}
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+              />
+            </div>
+            <Button type="submit" disabled={changePassword.isPending}>
+              {changePassword.isPending ? "Меняю…" : "Сменить пароль"}
+            </Button>
+          </form>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <p className="text-sm text-muted-foreground">
+              Вышли с чужого устройства и забыли выйти? Завершите все сессии, кроме этой.
+            </p>
+            <ConfirmDelete
+              subject="сессии"
+              question="Завершить все другие сессии?"
+              detail="Текущая сессия останется активной. На других устройствах придётся войти заново."
+              onConfirm={() => revokeSessions.mutate()}
+              isPending={revokeSessions.isPending}
+              variant="outline"
+              ariaLabel="Выйти на всех других устройствах"
+              actionLabel="Завершить"
+            >
+              Выйти на всех других устройствах
+            </ConfirmDelete>
+          </div>
+        </CardContent>
+      </Card>
 
       {canDelete && (
         <Card>
@@ -480,6 +593,9 @@ export default function SettingsPage() {
                           ))}
                         </SelectContent>
                       </Select>
+                      {user.id !== me?.id && (
+                        <ResetPasswordDialog userId={user.id} userName={user.name} />
+                      )}
                       {user.disabledAt ? (
                         <Button
                           size="icon"
