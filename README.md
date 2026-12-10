@@ -183,3 +183,5 @@ take a backup before migrating.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+**Made by [ssrjkk](https://github.com/ssrjkk).**

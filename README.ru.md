@@ -199,3 +199,5 @@ Next.js 16 (App Router, Cache Components, Partial Prerender) · React 19 · Type
 ## Лицензия
 
 [MIT](LICENSE) © 2026 [Sergey Sitnikov (ssrjkk)](https://github.com/ssrjkk)
+
+**Сделано [ssrjkk](https://github.com/ssrjkk).**
