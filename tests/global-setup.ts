@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import { execSync } from "node:child_process"
 
 /**
@@ -6,6 +7,8 @@ import { execSync } from "node:child_process"
  */
 export default function globalSetup() {
   process.env.DATABASE_URL = "file:./test.db"
+  // Open without truncating. Prisma on Windows needs an existing SQLite file.
+  fs.closeSync(fs.openSync("test.db", "a"))
   execSync("npx prisma migrate deploy", {
     stdio: "pipe",
     env: { ...process.env, DATABASE_URL: "file:./test.db" },

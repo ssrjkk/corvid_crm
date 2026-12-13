@@ -67,6 +67,8 @@ beforeAll(() => {
   fs.rmSync(DB_PATH, { force: true })
   for (const suffix of ["-wal", "-shm", "-journal"]) fs.rmSync(DB_PATH + suffix, { force: true })
   fs.rmSync(BACKUP_DIR, { recursive: true, force: true })
+  // Open without truncating. Prisma on Windows needs an existing SQLite file.
+  fs.closeSync(fs.openSync(DB_PATH, "a"))
   execSync("npx prisma migrate deploy", {
     stdio: "pipe",
     env: { ...process.env, DATABASE_URL: DB_URL },
