@@ -62,6 +62,8 @@ function counts(): Record<string, number> {
 
 beforeAll(() => {
   fs.rmSync(DB_PATH, { force: true })
+  // Open without truncating. Prisma on Windows needs an existing SQLite file.
+  fs.closeSync(fs.openSync(DB_PATH, "a"))
   execSync("npx prisma migrate deploy", {
     stdio: "pipe",
     env: { ...process.env, DATABASE_URL: DB_URL },
