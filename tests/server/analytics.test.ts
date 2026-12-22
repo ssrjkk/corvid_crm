@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { prisma } from "@/lib/prisma"
-import { isoDateOnly } from "@/lib/labels"
+import { formatMonthLabel, isoDateOnly, monthKeyInZone, monthRange } from "@/lib/labels"
+import { sumByCurrency, type MoneyWithCurrency } from "@/lib/currency"
 import { makeCaller, resetDb, seedStages } from "../helpers"
 
 beforeAll(async () => {
@@ -317,5 +318,122 @@ describe("analytics.getSummary", () => {
       activeProjects: 0,
       valueByCurrency: [],
     })
+  })
+})
+
+/**
+ * P2.1: новый агрегат обязан совпадать со старым алгоритмом «в память»
+ * на тех же данных. Эталон ниже — копия прежней реализации getRevenueByMonth;
+ * если поведение разойдётся на границе месяца, DST или валюте, тест покажет
+ * это до мержа.
+ */
+function referenceRevenue(
+  deals: Array<{ value: unknown; currency: string; closedAt: Date | null }>,
+  zone: string,
+) {
+  const buckets = new Map<string, MoneyWithCurrency[]>()
+  for (const deal of deals) {
+    if (!deal.closedAt) continue
+    const key = monthKeyInZone(deal.closedAt, zone)
+    if (!key) continue
+    const item = { amount: Number(deal.value ?? 0), currency: deal.currency }
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(item)
+    else buckets.set(key, [item])
+  }
+  const present = [...buckets.keys()].sort((a, b) => a.localeCompare(b))
+  if (present.length === 0) return { months: [], series: [] }
+  const filled = monthRange(present[0], present[present.length - 1])
+  const axis = filled.length > 0 ? filled : present
+  const perMonth = new Map(
+    axis.map((key) => [
+      key,
+      new Map(sumByCurrency(buckets.get(key) ?? []).map((row) => [row.currency, row.total] as const)),
+    ]),
+  )
+  const currencies = sumByCurrency([...buckets.values()].flat()).map((row) => row.currency)
+  return {
+    months: axis.map((key) => ({ key, label: formatMonthLabel(key) })),
+    series: currencies.map((currency) => ({
+      currency,
+      totals: axis.map((key) => perMonth.get(key)?.get(currency) ?? 0),
+    })),
+  }
+}
+
+describe("analytics.getRevenueByMonth: агрегат равен прежнему алгоритму (P2.1)", () => {
+  // Детерминированный генератор: фиксированное зерно, чтобы падение
+  // воспроизводилось без сохранения набора в фикстуру.
+  function lcg(seed: number) {
+    let state = seed
+    return () => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
+      return state / 2_147_483_648
+    }
+  }
+
+  it("на сгенерированных данных совпадает в пяти поясах", async () => {
+    await prisma.deal.deleteMany({ where: { status: "WON" } })
+    const random = lcg(42)
+    const base = Date.UTC(2025, 0, 1)
+    const span = Date.UTC(2028, 0, 1) - base
+    const currencies = ["RUB", "usd", "EUR"]
+    // Граничные мгновения, которые случайное зерно может не задеть.
+    const edges = [
+      "2025-12-31T23:00:00Z", // Москва: уже январь 2026
+      "2026-03-08T07:00:00Z", // день перехода DST в США
+      "2026-11-01T04:30:00Z", // обратный переход
+    ]
+    for (const [index, closedAt] of edges.entries()) {
+      await prisma.deal.create({
+        data: {
+          title: `Граница ${index}`,
+          status: "WON",
+          value: 1000 + index,
+          currency: currencies[index % currencies.length],
+          closedAt: new Date(closedAt),
+        },
+      })
+    }
+    for (let index = 0; index < 40; index++) {
+      await prisma.deal.create({
+        data: {
+          title: `Сделка ${index}`,
+          status: "WON",
+          value: Math.round(random() * 100_000) / 100,
+          currency: currencies[Math.floor(random() * currencies.length)],
+          closedAt: new Date(base + Math.floor(random() * span)),
+        },
+      })
+    }
+    // Мусор, который не должен попасть на график.
+    await prisma.deal.create({ data: { title: "Открытая", status: "OPEN", value: 999 } })
+    await prisma.deal.create({ data: { title: "Проигранная", status: "LOST", value: 888 } })
+    await prisma.deal.create({ data: { title: "WON без даты", status: "WON", value: 777 } })
+
+    const rows = await prisma.deal.findMany({
+      where: { status: "WON", closedAt: { not: null } },
+      select: { value: true, currency: true, closedAt: true },
+    })
+    for (const zone of ["UTC", "Europe/Moscow", "America/New_York", "Asia/Kolkata", "Pacific/Kiritimati"]) {
+      const actual = await makeCaller("VIEWER").analytics.getRevenueByMonth({ timeZone: zone })
+      expect(actual, zone).toEqual(referenceRevenue(rows, zone))
+    }
+  })
+
+  it("обычный путь не читает сделки построчно", async () => {
+    await prisma.deal.deleteMany({ where: { status: "WON" } })
+    await prisma.deal.create({
+      data: { title: "Одна", status: "WON", value: 100, closedAt: new Date("2026-05-05T10:00:00Z") },
+    })
+    const spy = vi.spyOn(prisma.deal, "findMany")
+    try {
+      const res = await makeCaller("VIEWER").analytics.getRevenueByMonth({ timeZone: "UTC" })
+      expect(res.series[0].totals).toEqual([100])
+      // Память ограничена числом месяцев: строки сделок в JS не попадают.
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

@@ -1,16 +1,32 @@
 import { z } from "zod"
-import { TaskStatus } from "@/generated/prisma/client"
+import { Prisma, TaskStatus } from "@/generated/prisma/client"
 import { router, authedProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
-import { sumByCurrency, type MoneyWithCurrency } from "@/lib/currency"
-import { formatMonthLabel, isoDateOnly, monthKeyInZone, monthRange } from "@/lib/labels"
+import { sumByCurrency } from "@/lib/currency"
+import {
+  formatMonthLabel,
+  isoDateOnly,
+  monthKeyInZone,
+  monthRange,
+  monthStartInZone,
+} from "@/lib/labels"
 import { isoDaySchema, timeZoneSchema } from "../validation"
+import { LIST_PAGE_MAX } from "@/lib/list-limits"
 
 /** Строк в виджете дашборда — столько же показывает клиент (W3). */
 const WIDGET_LIMIT = 5
 
 /** Живые статусы задачи: на текущем перечислении — тот же круг, что `notIn: [DONE, CANCELLED]` в getSummary. */
 const OPEN_TASK_STATUSES: TaskStatus[] = [TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.REVIEW]
+
+/** Закрытые для выручки сделки: только они попадают на график. */
+const WON_CLOSED = { status: "WON" as const, closedAt: { not: null } }
+
+/** Следующий месяц «ГГГГ-ММ»: границы окна всегда идут парой. */
+function nextMonth(key: string): string {
+  const [year, month] = key.split("-").map(Number)
+  return month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`
+}
 
 export const analyticsRouter = router({
   /**
@@ -66,39 +82,90 @@ export const analyticsRouter = router({
    *
    * Месяцы внутри диапазона заполняются нулями — иначе линия тянет январь
    * прямо в март, и пустой месяц становится невидимым.
+   *
+   * Строки не читаются в память: ось ограничена `_min/_max` по индексу
+   * `[status, closedAt]`, а сумма каждого месячного окна считается `groupBy`
+   * в SQLite. Окно `[начало месяца, начало следующего)` строится в поясе
+   * зрителя (labels.monthStartInZone), поэтому DST и смещения не влияют
+   * на принадлежность сделки месяцу.
    */
   getRevenueByMonth: authedProcedure
     .input(z.object({ timeZone: timeZoneSchema }).optional())
     .query(async ({ input }) => {
       const zone = input?.timeZone ?? "UTC"
-      const deals = await prisma.deal.findMany({
-        where: { status: "WON", closedAt: { not: null } },
-        select: { value: true, currency: true, closedAt: true },
+      const span = await prisma.deal.aggregate({
+        where: WON_CLOSED,
+        _min: { closedAt: true },
+        _max: { closedAt: true },
       })
-      const buckets = new Map<string, MoneyWithCurrency[]>()
-      for (const deal of deals) {
-        if (!deal.closedAt) continue
-        const key = monthKeyInZone(deal.closedAt, zone)
-        if (!key) continue
-        const item = { amount: Number(deal.value ?? 0), currency: deal.currency }
-        const bucket = buckets.get(key)
-        if (bucket) bucket.push(item)
-        else buckets.set(key, [item])
+      const first = span._min.closedAt ? monthKeyInZone(span._min.closedAt, zone) : ""
+      const last = span._max.closedAt ? monthKeyInZone(span._max.closedAt, zone) : ""
+      if (!first || !last) return { months: [], series: [] }
+
+      let axis = monthRange(first, last)
+      if (axis.length === 0) {
+        // Потолок оси (240 месяцев) превышен: прежнее поведение показывало
+        // только реально занятые месяцы. Их имена ищутся страницами по
+        // closedAt — память ограничена страницей, а не числом сделок.
+        const present = new Set<string>()
+        for (let skip = 0; ; skip += LIST_PAGE_MAX) {
+          const page = await prisma.deal.findMany({
+            where: WON_CLOSED,
+            select: { closedAt: true },
+            orderBy: { closedAt: "asc" },
+            take: LIST_PAGE_MAX,
+            skip,
+          })
+          for (const row of page) {
+            if (row.closedAt) present.add(monthKeyInZone(row.closedAt, zone))
+          }
+          if (page.length < LIST_PAGE_MAX) break
+        }
+        axis = [...present].sort((a, b) => a.localeCompare(b))
+        if (axis.length === 0) return { months: [], series: [] }
       }
-      const present = [...buckets.keys()].sort((a, b) => a.localeCompare(b))
-      if (present.length === 0) return { months: [], series: [] }
-      const filled = monthRange(present[0], present[present.length - 1])
-      const axis = filled.length > 0 ? filled : present
-      const perMonth = new Map<string, Map<string, number>>(
-        axis.map((key) => [
-          key,
-          new Map<string, number>(
-            sumByCurrency(buckets.get(key) ?? []).map((row) => [row.currency, row.total] as const)
-          ),
-        ] as const)
-      )
+
+      const perMonth = new Map<string, Map<string, number>>()
+      const totals = new Map<string, number>()
+      const bounds = axis.flatMap((key) => {
+        const start = monthStartInZone(key, zone)
+        const end = monthStartInZone(nextMonth(key), zone)
+        return start && end ? [{ key, start, end }] : []
+      })
+      if (bounds.length === 0) return { months: [], series: [] }
+      /**
+       * Один агрегат на все месяцы: границы окна приходят значениями CTE,
+       * суммы считает SQLite. `value * 1.0` обязателен: value хранится то
+       * целым, то дробным числом, а адаптер обрезает смешанную колонку SUM
+       * до целого (замерено: 806.91 возвращалось как 806). Умножение делает
+       * каждую строку REAL, и сумма больше не теряет копейки.
+       */
+      const rows = await prisma.$queryRaw<Array<{ month: string; currency: string; total: number }>>`
+        WITH bounds(month, start_at, end_at) AS (VALUES ${Prisma.join(
+          bounds.map((b) => Prisma.sql`(${b.key}, ${b.start}, ${b.end})`)
+        )})
+        SELECT b.month AS month, d.currency AS currency, SUM(d.value * 1.0) AS total
+        FROM Deal d
+        JOIN bounds b ON d.closedAt >= b.start_at AND d.closedAt < b.end_at
+        WHERE d.status = 'WON' AND d.closedAt IS NOT NULL
+        GROUP BY b.month, d.currency
+      `
+      const rawByMonth = new Map<string, { amount: number; currency: string }[]>()
+      for (const row of rows) {
+        const bucket = rawByMonth.get(row.month) ?? []
+        bucket.push({ amount: row.total, currency: row.currency })
+        rawByMonth.set(row.month, bucket)
+      }
+      for (const key of axis) {
+        const normalized = sumByCurrency(rawByMonth.get(key) ?? [])
+        perMonth.set(key, new Map(normalized.map((row) => [row.currency, row.total] as const)))
+        for (const row of normalized) totals.set(row.currency, (totals.get(row.currency) ?? 0) + row.total)
+      }
       // Порядок линий — как в сводке: по убыванию суммы, при равенстве по коду.
-      const currencies = sumByCurrency([...buckets.values()].flat()).map((row) => row.currency)
+      const currencies = [...totals.entries()]
+        .map(([currency, total]) => ({ currency, total }))
+        .sort((a, b) => b.total - a.total || a.currency.localeCompare(b.currency))
+        .map((row) => row.currency)
       return {
         months: axis.map((key) => ({ key, label: formatMonthLabel(key) })),
         series: currencies.map((currency) => ({

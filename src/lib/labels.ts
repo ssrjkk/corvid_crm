@@ -256,6 +256,32 @@ export function monthRange(from: string, to: string, cap = 240): string[] {
   return keys
 }
 
+/**
+ * Первое мгновение месяца «ГГГГ-ММ» в поясе зрителя.
+ *
+ * Нужен агрегатам выручки: окно `[начало, начало следующего месяца)` считается
+ * в поясе, а SQLite не знает IANA-поясов. Ключ месяца монотонен по времени,
+ * поэтому бинарный поиск по нему точен до миллисекунды и не зависит от
+ * переходов DST (полночь первого числа в некоторых поясах не существует).
+ * Окно ±36 часов вокруг UTC-полуночи покрывает любой реальный смещение пояса.
+ */
+export function monthStartInZone(month: string, timeZone = "UTC"): Date | null {
+  const index = monthIndex(month)
+  if (index === null) return null
+  const wall = Date.UTC(Math.floor(index / 12), index % 12, 1)
+  let lo = wall - 36 * 60 * 60 * 1000
+  let hi = wall + 36 * 60 * 60 * 1000
+  // Инвариант: lo ещё в прошлом месяце, hi уже в нужном (или позже).
+  if (monthKeyInZone(new Date(lo), timeZone) >= month) return null
+  if (monthKeyInZone(new Date(hi), timeZone) < month) return null
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (monthKeyInZone(new Date(mid), timeZone) >= month) hi = mid
+    else lo = mid
+  }
+  return new Date(hi)
+}
+
 /** Ключ месяца «ГГГГ-ММ» в экранном виде: «нояб. 2026». Битый ключ — прочерк. */
 export function formatMonthLabel(month?: string | null) {
   if (!month) return "—"

@@ -11,6 +11,8 @@ import {
   invoiceBadge,
   leadBadge,
   leadStatusLabels,
+  monthKeyInZone,
+  monthStartInZone,
   projectBadge,
   priorityToneClass,
   taskBadge,
@@ -127,6 +129,34 @@ describe("cn", () => {
 
   it("поздние классы побеждают по конфликтам (tailwind-merge)", () => {
     expect(cn("px-2", "px-4")).toBe("px-4")
+  })
+})
+
+describe("monthStartInZone", () => {
+  const ZONES = ["UTC", "Europe/Moscow", "America/New_York", "Asia/Kolkata", "Pacific/Kiritimati", "America/Santiago"]
+
+  it("начало месяца принадлежит месяцу, а мгновение до него — предыдущему", () => {
+    // Свойство вместо фиксированных дат: оно обязано держаться в любом поясе,
+    // включая переходы DST (в Santiago полночь первого числа иногда не существует).
+    for (const zone of ZONES) {
+      for (const month of ["2026-01", "2026-03", "2026-04", "2026-11", "2027-01"]) {
+        const start = monthStartInZone(month, zone)
+        expect(start, `${zone} ${month}`).not.toBeNull()
+        expect(monthKeyInZone(start!, zone), `${zone} ${month} start`).toBe(month)
+        expect(monthKeyInZone(new Date(start!.getTime() - 1), zone), `${zone} ${month} -1ms`).not.toBe(month)
+      }
+    }
+  })
+
+  it("битый ключ и несуществующий пояс не дают даты", () => {
+    expect(monthStartInZone("2026-13")).toBeNull()
+    expect(monthStartInZone("январь")).toBeNull()
+    expect(() => monthStartInZone("2026-01", "Not/AZone")).toThrow()
+  })
+
+  it("Новогодняя граница: Москва встречает январь раньше UTC", () => {
+    expect(monthStartInZone("2027-01", "Europe/Moscow")!.toISOString()).toBe("2026-12-31T21:00:00.000Z")
+    expect(monthStartInZone("2027-01", "UTC")!.toISOString()).toBe("2027-01-01T00:00:00.000Z")
   })
 })
 
