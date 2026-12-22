@@ -33,6 +33,36 @@ model User {
   ownedDeals    Deal[]    @relation("DealOwner")
   assignedTasks Task[]    @relation("TaskAssignee")
   activities    Activity[]
+  auditLogs     AuditLog[]
+}
+
+/**
+ * Append-only журнал действий (P1).
+ *
+ * Запись создаётся в той же транзакции, что и мутация: откат мутации не
+ * оставляет следа, а успешная мутация не может «потерять» запись. API на
+ * изменение/удаление записей нет — читает только ADMIN через audit.list.
+ *
+ * `before`/`after` — снимок только значимых полей, без паролей, хешей и
+ * токенов. `actorId` обнуляется при удалении аккаунта (SetNull): журнал
+ * переживает сотрудника, но не притворяется, что автор всё ещё существует.
+ */
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId, createdAt])
 }
 
 enum UserRole {

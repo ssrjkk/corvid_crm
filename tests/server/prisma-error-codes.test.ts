@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { prismaErrorToTRPC } from "@/server/prisma-error"
-import { makeCaller, resetDb, seedCompany, seedStages } from "../helpers"
+import { makeCaller, resetDb, seedAuthor, seedCompany, seedStages } from "../helpers"
 
 /**
  * Контракт «записи нет / связанной записи нет».
@@ -23,6 +23,7 @@ const STALE = "cm0000000000000000000zz"
 
 beforeAll(async () => {
   await resetDb()
+  await seedAuthor()
   await seedStages()
   await seedCompany()
 })

@@ -8,6 +8,7 @@ import { assigneeSelect, listPage, buildExport } from "../list-query"
 import { utcDayWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone, isoDateOnly, priorityLabels, taskStatusLabels } from "@/lib/labels"
+import { auditDate, recordAudit } from "../audit"
 import {
   exportRequestSchema,
   isoDaySchema,
@@ -237,7 +238,41 @@ export const tasksRouter = router({
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      return prisma.task.delete({ where: { id: input.id } })
-    }),
+    .mutation(({ ctx, input }) =>
+      prisma.$transaction(async (tx) => {
+        const before = await tx.task.findUnique({
+          where: { id: input.id },
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            priority: true,
+            dueDate: true,
+            dealId: true,
+            projectId: true,
+            assigneeId: true,
+            createdAt: true,
+          },
+        })
+        const deleted = await tx.task.delete({ where: { id: input.id } })
+        if (before) {
+          await recordAudit(tx, ctx, {
+            action: "task.delete",
+            entityType: "Task",
+            entityId: before.id,
+            before: {
+              title: before.title,
+              status: before.status,
+              priority: before.priority,
+              dueDate: auditDate(before.dueDate),
+              dealId: before.dealId,
+              projectId: before.projectId,
+              assigneeId: before.assigneeId,
+              createdAt: auditDate(before.createdAt),
+            },
+          })
+        }
+        return deleted
+      })
+    ),
 })

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { ActivityType } from "@/generated/prisma/client"
 import { LIMITS, listPageSchema, optionalText, requiredText } from "../validation"
 import { authorSelect, listPage } from "../list-query"
+import { auditDate, recordAudit } from "../audit"
 
 export const activitiesRouter = router({
   getAll: authedProcedure.input(listPageSchema.optional()).query(async ({ input }) => {
@@ -48,7 +49,39 @@ export const activitiesRouter = router({
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      return prisma.activity.delete({ where: { id: input.id } })
-    }),
+    .mutation(({ ctx, input }) =>
+      prisma.$transaction(async (tx) => {
+        const before = await tx.activity.findUnique({
+          where: { id: input.id },
+          select: {
+            id: true,
+            type: true,
+            title: true,
+            dealId: true,
+            contactId: true,
+            userId: true,
+            createdAt: true,
+          },
+        })
+        // Нет записи — delete ниже бросит P2025, транзакция откатится вместе
+        // с (не)записанным аудитом. Поведение прежнее, журнал не врёт.
+        const deleted = await tx.activity.delete({ where: { id: input.id } })
+        if (before) {
+          await recordAudit(tx, ctx, {
+            action: "activity.delete",
+            entityType: "Activity",
+            entityId: before.id,
+            before: {
+              type: before.type,
+              title: before.title,
+              dealId: before.dealId,
+              contactId: before.contactId,
+              userId: before.userId,
+              createdAt: auditDate(before.createdAt),
+            },
+          })
+        }
+        return deleted
+      })
+    ),
 })

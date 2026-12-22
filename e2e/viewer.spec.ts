@@ -191,3 +191,22 @@ test.describe("Роль VIEWER: только чтение", () => {
     }
   })
 })
+
+/**
+ * P1: журнал действий — ADMIN-чтение. VIEWER не видит ссылки в Настройках и
+ * не получает содержимое по прямому адресу: сервер отвечает FORBIDDEN, экран
+ * объясняет отказ, а не показывает пустой журнал.
+ */
+test.describe("Аудит действий", () => {
+  test("VIEWER не видит ссылку и не читает журнал по прямому адресу", async ({ page }) => {
+    await page.goto("/settings")
+    await expect(page.getByRole("heading", { name: "Настройки" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Журнал действий" })).toHaveCount(0)
+
+    await page.goto("/settings/audit")
+    await expect(page.getByRole("heading", { name: "Журнал действий" })).toBeVisible()
+    await expect(
+      page.getByText("Журнал действий доступен только администратору."),
+    ).toBeVisible()
+  })
+})

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import { resolveFieldValues } from "@/server/custom-fields"
 import { prisma } from "@/lib/prisma"
 import { trpcToastMessage } from "@/server/error-format"
-import { makeCaller, resetDb } from "../helpers"
+import { makeCaller, resetDb, seedAuthor } from "../helpers"
 
 /**
  * V32 «Универсальность»: кастомные поля сделки.
@@ -16,6 +16,7 @@ let typeFieldId: string
 
 beforeAll(async () => {
   await resetDb()
+  await seedAuthor()
   const admin = makeCaller("ADMIN")
   areaFieldId = (
     await admin.customFields.create({ entityType: "DEAL", label: "Площадь, м²", type: "NUMBER" })

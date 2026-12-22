@@ -6,6 +6,7 @@ import { requiredText } from "../validation"
 import { LIMITS, listPageSchema } from "../validation"
 import { listPage } from "../list-query"
 import { isUniqueViolation } from "../invoice-number"
+import { recordAudit } from "../audit"
 
 /**
  * V32 «Универсальность»: управление кастомными полями (свойства сущностей).
@@ -210,14 +211,36 @@ export const customFieldsRouter = router({
     }),
 
   /** Удаление каскадом убирает и сохранённые значения (FK onDelete: Cascade). */
-  delete: adminProcedure.input(z.object({ id: z.string() })).mutation(async ({ input }) => {
-    const field = await prisma.customField.findUnique({
-      where: { id: input.id },
-      select: { id: true },
+  delete: adminProcedure.input(z.object({ id: z.string() })).mutation(({ ctx, input }) =>
+    prisma.$transaction(async (tx) => {
+      const field = await tx.customField.findUnique({
+        where: { id: input.id },
+        select: {
+          id: true,
+          label: true,
+          entityType: true,
+          type: true,
+          order: true,
+          createdAt: true,
+        },
+      })
+      if (!field) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Поле не найдено — обновите страницу" })
+      }
+      const deleted = await tx.customField.delete({ where: { id: input.id } })
+      await recordAudit(tx, ctx, {
+        action: "custom_field.delete",
+        entityType: "CustomField",
+        entityId: field.id,
+        before: {
+          label: field.label,
+          entityType: field.entityType,
+          type: field.type,
+          order: field.order,
+          createdAt: field.createdAt.toISOString(),
+        },
+      })
+      return deleted
     })
-    if (!field) {
-      throw new TRPCError({ code: "NOT_FOUND", message: "Поле не найдено — обновите страницу" })
-    }
-    return prisma.customField.delete({ where: { id: input.id } })
-  }),
+  ),
 })

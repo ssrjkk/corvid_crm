@@ -1,9 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { prisma } from "@/lib/prisma"
-import { makeCaller, resetDb, seedStages } from "../helpers"
+import { makeCaller, resetDb, seedAuthor, seedStages } from "../helpers"
 
 beforeAll(async () => {
   await resetDb()
+  // Сессия в живой установке всегда указывает на существующего пользователя;
+  // аудит-лог ссылается на актора внешним ключом, поэтому тест воспроизводит
+  // это же инвариантное состояние.
+  await seedAuthor()
 })
 
 describe("Контроль доступа", () => {

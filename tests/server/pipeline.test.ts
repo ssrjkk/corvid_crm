@@ -1,10 +1,11 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { trpcToastMessage } from "@/server/error-format"
-import { makeCaller, resetDb, seedStages } from "../helpers"
+import { makeCaller, resetDb, seedAuthor, seedStages } from "../helpers"
 
 beforeAll(async () => {
   await resetDb()
+  await seedAuthor()
   await seedStages()
 })
 
@@ -138,6 +139,7 @@ describe("pipeline: управление этапами", () => {
 describe("pipeline: transactional invariants", () => {
   beforeEach(async () => {
     await resetDb()
+    await seedAuthor()
   })
 
   it.each(["create", "update", "delete", "reorder", "init"] as const)("%s uses transaction reads and writes", async (method) => {

@@ -25,6 +25,7 @@ import { roundMoney } from "@/lib/money"
 import { stateForStage } from "../deal-state"
 import { CustomEntityType, DealStatus } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
+import { auditDate, auditDecimal, recordAudit } from "../audit"
 
 /**
  * Фильтры списка сделок (W4): раньше `useMemo` на странице резал весь массив
@@ -305,7 +306,45 @@ export const dealsRouter = router({
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      return prisma.deal.delete({ where: { id: input.id } })
-    }),
+    .mutation(({ ctx, input }) =>
+      prisma.$transaction(async (tx) => {
+        const before = await tx.deal.findUnique({
+          where: { id: input.id },
+          select: {
+            id: true,
+            title: true,
+            value: true,
+            currency: true,
+            status: true,
+            stageId: true,
+            companyId: true,
+            contactId: true,
+            ownerId: true,
+            closedAt: true,
+            createdAt: true,
+          },
+        })
+        const deleted = await tx.deal.delete({ where: { id: input.id } })
+        if (before) {
+          await recordAudit(tx, ctx, {
+            action: "deal.delete",
+            entityType: "Deal",
+            entityId: before.id,
+            before: {
+              title: before.title,
+              value: auditDecimal(before.value),
+              currency: before.currency,
+              status: before.status,
+              stageId: before.stageId,
+              companyId: before.companyId,
+              contactId: before.contactId,
+              ownerId: before.ownerId,
+              closedAt: auditDate(before.closedAt),
+              createdAt: auditDate(before.createdAt),
+            },
+          })
+        }
+        return deleted
+      })
+    ),
 })

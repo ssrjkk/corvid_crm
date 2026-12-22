@@ -20,6 +20,7 @@ import { sumByCurrency, type CurrencyTotal } from "@/lib/currency"
 import { invoiceTotal } from "@/lib/money"
 import { isoDateOnly } from "@/lib/labels"
 import { InvoiceStatus } from "@/generated/prisma/client"
+import { auditDate, auditDecimal, recordAudit } from "../audit"
 
 const invoiceListSchema = listPageSchema.extend({ search: searchSchema })
 
@@ -211,13 +212,30 @@ export const invoicesRouter = router({
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      return prisma.$transaction(async (tx) => {
+    .mutation(({ ctx, input }) =>
+      prisma.$transaction(async (tx) => {
         const invoice = await tx.invoice.findUniqueOrThrow({ where: { id: input.id } })
         if (invoice.status !== "DRAFT") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Удалить можно только черновик счёта" })
         }
-        return tx.invoice.delete({ where: { id: input.id, status: "DRAFT" } })
+        const deleted = await tx.invoice.delete({ where: { id: input.id, status: "DRAFT" } })
+        await recordAudit(tx, ctx, {
+          action: "invoice.delete",
+          entityType: "Invoice",
+          entityId: invoice.id,
+          before: {
+            number: invoice.number,
+            status: invoice.status,
+            total: auditDecimal(invoice.total),
+            currency: invoice.currency,
+            companyId: invoice.companyId,
+            contactId: invoice.contactId,
+            dealId: invoice.dealId,
+            issueDate: auditDate(invoice.issueDate),
+            createdAt: auditDate(invoice.createdAt),
+          },
+        })
+        return deleted
       })
-    }),
+    ),
 })

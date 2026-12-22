@@ -1,10 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { prisma } from "@/lib/prisma"
-import { makeCaller, resetDb } from "../helpers"
+import { makeCaller, resetDb, seedAuthor } from "../helpers"
 import { invoiceTotal } from "@/lib/money"
 
 beforeAll(async () => {
   await resetDb()
+  await seedAuthor()
 })
 
 describe("invoices.create", () => {

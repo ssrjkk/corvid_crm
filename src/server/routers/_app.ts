@@ -14,6 +14,7 @@ import { invoicesRouter } from "./invoices"
 import { customFieldsRouter } from "./custom-fields"
 import { presetsRouter } from "./presets"
 import { onboardingRouter } from "./onboarding"
+import { auditRouter } from "./audit"
 
 export const appRouter = router({
   deals: dealsRouter,
@@ -30,6 +31,7 @@ export const appRouter = router({
   customFields: customFieldsRouter,
   presets: presetsRouter,
   onboarding: onboardingRouter,
+  audit: auditRouter,
 })
 
 export type AppRouter = typeof appRouter

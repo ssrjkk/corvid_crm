@@ -1680,3 +1680,40 @@ test.describe("Детальные маршруты показывают данн
     await expectNoPageOverflow(page)
   })
 })
+
+/**
+ * P1: журнал действий. Запись создаётся сервером в транзакции удаления, а
+ * ADMIN видит её на экране /settings/audit. Компания заводится и удаляется
+ * через API той же админской сессией — проверяется именно след мутации, а не
+ * форма создания.
+ */
+test.describe("Аудит действий", () => {
+  test("ADMIN видит удаление компании в журнале", async ({ page, request }) => {
+    const name = `E2E Audit-компания ${Date.now()}`
+    const created = await request.post("/api/trpc/companies.create", {
+      data: { json: { name } },
+    })
+    expect(created.ok(), await created.text()).toBe(true)
+    const { id } = unwrap(await created.json()) as { id: string }
+    const removed = await request.post("/api/trpc/companies.delete", {
+      data: { json: { id } },
+    })
+    expect(removed.ok(), await removed.text()).toBe(true)
+
+    await page.goto("/settings")
+    await page.getByRole("button", { name: "Журнал действий" }).click()
+    await expect(page.getByRole("heading", { name: "Журнал действий" })).toBeVisible()
+
+    // Параллельные спеки тоже пишут журнал: запись ищется по всем страницам,
+    // а не предполагается первой строкой.
+    const row = page.getByRole("row").filter({ hasText: name })
+    for (let attempt = 0; attempt < 4 && (await row.count()) === 0; attempt++) {
+      const next = page.getByRole("button", { name: "Вперёд" })
+      if (!(await next.isVisible()) || (await next.isDisabled())) break
+      await next.click()
+      await expect(next).toBeEnabled()
+    }
+    await expect(row).toBeVisible()
+    await expect(row).toContainText("Удалена компания")
+  })
+})

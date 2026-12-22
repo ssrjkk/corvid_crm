@@ -70,9 +70,13 @@ describe("первый запуск (V39)", () => {
 })
 
 describe("users: управление доступом (V39)", () => {
+  beforeAll(async () => {
+    await seedAuthor()
+  })
+
   it("список и создание — только ADMIN", async () => {
     const admin = makeCaller("ADMIN")
-    expect(await admin.users.list()).toHaveLength(1)
+    expect(await admin.users.list()).toHaveLength(2)
 
     await expect(makeCaller("MANAGER").users.list()).rejects.toMatchObject({ code: "FORBIDDEN" })
     await expect(makeCaller("VIEWER").users.list()).rejects.toMatchObject({ code: "FORBIDDEN" })
@@ -101,7 +105,7 @@ describe("users: управление доступом (V39)", () => {
       role: "MANAGER",
     })
     expect(manager.role).toBe("MANAGER")
-    expect(await prisma.user.count()).toBe(3)
+    expect(await prisma.user.count()).toBe(4)
   })
 
   it("дубликат email — понятный CONFLICT", async () => {

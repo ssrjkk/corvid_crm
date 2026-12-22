@@ -1,11 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { prisma } from "@/lib/prisma"
-import { makeCaller, resetDb, seedStages } from "../helpers"
+import { makeCaller, resetDb, seedAuthor, seedStages } from "../helpers"
 
 let dealId: string
 
 beforeAll(async () => {
   await resetDb()
+  await seedAuthor()
   await seedStages()
   const admin = makeCaller("ADMIN")
   const deal = await admin.deals.create({ title: "Сделка с задачами" })

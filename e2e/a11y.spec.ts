@@ -102,6 +102,13 @@ test.describe("a11y: авторизованная зона", () => {
     await settled(page)
     expect(await seriousViolations(page)).toEqual([])
   })
+
+  test("журнал действий без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/settings/audit")
+    await expect(page.getByRole("heading", { name: "Журнал действий" })).toBeVisible()
+    await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
 })
 
 /**
