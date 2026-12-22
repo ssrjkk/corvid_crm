@@ -82,8 +82,9 @@ export const tasksRouter = router({
         prisma.task.findMany({
           where,
           include: {
-            deal: true,
-            project: true,
+            // Список и доска печатают «Сделка: …» и «Проект: …» — id и имя.
+            deal: { select: { id: true, title: true } },
+            project: { select: { id: true, name: true } },
             assignee: { select: assigneeSelect },
           },
           orderBy: [{ status: "asc" }, { dueDate: "asc" }, { id: "asc" }],

@@ -38,9 +38,11 @@ export const invoicesRouter = router({
           // `items` в список не едут (W4): строке нужен итог, а он лежит в
           // `total`. Позиции остаются в getById — там, где их печатают.
           include: {
-            company: true,
-            contact: true,
-            deal: true,
+            // Строка списка читает имена клиента и название сделки; полные
+            // ряды (адрес, реквизиты, описание) нужны только карточке getById.
+            company: { select: { id: true, name: true } },
+            contact: { select: { id: true, firstName: true, lastName: true } },
+            deal: { select: { id: true, title: true } },
           },
           orderBy: { createdAt: "desc" },
           take: page.take,

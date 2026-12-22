@@ -49,7 +49,8 @@ export const projectsRouter = router({
         prisma.project.findMany({
           where,
           include: {
-            deal: true,
+            // Список печатает только название сделки; полный ряд — в карточке.
+            deal: { select: { id: true, title: true } },
             _count: { select: { tasks: true } },
           },
           orderBy: { createdAt: "desc" },

@@ -59,7 +59,11 @@ export const leadsRouter = router({
       input,
       (page) =>
         prisma.lead.findMany({
-          include: { contact: true, deal: true },
+          // Список показывает ссылки на сделку и контакт: имя и id, не весь ряд.
+          include: {
+            contact: { select: { id: true, firstName: true, lastName: true } },
+            deal: { select: { id: true, title: true } },
+          },
           orderBy: { createdAt: "desc" },
           take: page.take,
           skip: page.skip,
