@@ -148,9 +148,9 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
   markup.
 - Dependency audit runs in CI as two slices — the whole tree and `--omit=dev` —
   next to the schema drift check, `prisma migrate status` against the CI
-  database, and failure-only Playwright artifacts (#186). `high/critical = 0` in
-  both slices; the dev-only ESLint chain keeps one low minimatch advisory
-  (GHSA-3924-r96c-gp9w), which the CI threshold deliberately does not fail on.
+  database, and failure-only Playwright artifacts (#186). `npm audit` reports
+  zero vulnerabilities in both slices; transitive minimatch, parse5, vite and
+  mysql2 are pinned through `overrides` to fixed versions.
 - Request flow uses process-local fixed 60-second windows: the webhook allows
   30 requests per client key and 200 globally, before HMAC verification; tRPC
   allows 1200 procedure calls per key and 6000 globally, before `getSession`.

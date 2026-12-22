@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import Link from "next/link"
 import { trpc } from "@/lib/trpc/client"
 import { QueryError } from "@/components/query-error"
@@ -50,6 +50,8 @@ export default function TasksPage() {
   const [dueTo, setDueTo] = useState("")
   const [assigneeId, setAssigneeId] = useState(UNASSIGNED)
   const [skip, setSkip] = useState(0)
+  const [isExportingCsv, setIsExportingCsv] = useState(false)
+  const exportInFlight = useRef(false)
 
   const utils = trpc.useUtils()
   // Исполнитель выбирается из активных сотрудников (src/server/routers/users.ts
@@ -141,6 +143,10 @@ export default function TasksPage() {
 
   // Выгрузку строит сервер (W4): строки за фильтрами, а не только экран.
   const exportCsv = async () => {
+    if (exportInFlight.current) return
+    exportInFlight.current = true
+    setIsExportingCsv(true)
+
     try {
       const file = await utils.tasks.exportCsv.fetch({
         ...(statusFilter === "ALL" ? {} : { status: statusFilter as "TODO" | "IN_PROGRESS" | "REVIEW" | "DONE" | "CANCELLED" }),
@@ -157,6 +163,9 @@ export default function TasksPage() {
       )
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось выгрузить CSV")
+    } finally {
+      exportInFlight.current = false
+      setIsExportingCsv(false)
     }
   }
 
@@ -168,9 +177,9 @@ export default function TasksPage() {
           <p className="text-muted-foreground">Управление задачами</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={exportCsv}>
+          <Button variant="outline" onClick={exportCsv} disabled={isExportingCsv} aria-busy={isExportingCsv}>
             <Download className="mr-2 h-4 w-4" />
-            CSV
+            {isExportingCsv ? "Выгрузка CSV…" : "CSV"}
           </Button>
           <FilterSheet activeCount={activeFilterCount} onReset={resetFilters}>
             <div className="grid gap-2">
