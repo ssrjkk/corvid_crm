@@ -84,20 +84,29 @@ SQLite runs in WAL mode. Do not copy only `dev.db` while the application is runn
 npm run db:backup
 ```
 
+Backups are always encrypted: `BACKUP_KEY` (at least 32 characters, the owner's key kept
+outside the repository) is required by the CLI, otherwise no backup is written.
+AES-256-GCM with a per-file salt and IV means a copy that leaves the machine cannot be
+read without the key, and modified bytes fail authentication. `db:restore` decrypts with
+the same `BACKUP_KEY`.
+
 The script copies the database with the SQLite online backup API (it reads through the
 WAL, so no checkpoint of the running application is needed), normalizes the copy to a
 single-file `journal_mode=DELETE` database, proves it is usable (`quick_check` on the copy
-plus a table/row-count comparison against the snapshot taken in the same read transaction)
-and publishes it atomically using a hard link that cannot overwrite an existing name
-(the backup filesystem must support hard links). Same-second suffixes `-002`, `-003`
-increase monotonically and participate in retention ordering. CLI backup/rotation runs
-are serialized; `BACKUP_KEEP` must be a safe positive integer before any deletion.
+plus a table/row-count comparison against the snapshot taken in the same read transaction),
+encrypts it as a stream, and publishes it atomically using a hard link that cannot
+overwrite an existing name (the backup filesystem must support hard links). Same-second
+suffixes `-002`, `-003` increase monotonically and participate in retention ordering. CLI
+backup/rotation runs are serialized; `BACKUP_KEEP` must be a safe positive integer before
+any deletion.
 
 ```bash
-npm run db:restore backups/corvid-20261207-140320.db --force
+npm run db:restore backups/corvid-20261207-140320.db.enc --force
 ```
 
-Stop every process using the database before restoring. The copy must use DELETE journal
+Stop every process using the database before restoring. The copy is decrypted to a
+temporary directory with the same `BACKUP_KEY` (a wrong key fails before the target is
+touched); it must use DELETE journal
 mode, pass integrity/foreign-key checks, and contain Corvid's initial migration and tables.
 The application holds a shared SQLite lease in `<DATABASE_PATH>.access.db`; restore holds
 an exclusive lease throughout replacement and verification. Never remove that lease file
