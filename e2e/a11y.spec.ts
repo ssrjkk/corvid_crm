@@ -109,6 +109,51 @@ test.describe("a11y: авторизованная зона", () => {
     await settled(page)
     expect(await seriousViolations(page)).toEqual([])
   })
+
+  // P4: остальные списки CRM. Раньше axe мерил только счета, доску, воронку,
+  // заявки и настройки — плотные таблицы и карточки сделок/компаний/контактов/
+  // проектов/задач/активностей не измерялись вовсе.
+  test("сделки без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/deals")
+    await expect(page.getByRole("heading", { name: "Сделки" })).toBeVisible()
+    await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
+
+  test("компании без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/companies")
+    await expect(page.getByRole("heading", { name: "Компании" })).toBeVisible()
+    await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
+
+  test("контакты без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/contacts")
+    await expect(page.getByRole("heading", { name: "Контакты" })).toBeVisible()
+    await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
+
+  test("проекты без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/projects")
+    await expect(page.getByRole("heading", { name: "Проекты" })).toBeVisible()
+    await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
+
+  test("задачи без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/tasks")
+    await expect(page.getByRole("heading", { name: "Задачи" })).toBeVisible()
+    await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
+
+  test("активности без serious/critical нарушений", async ({ page }) => {
+    await page.goto("/activities")
+    await expect(page.getByRole("heading", { name: "Активности" })).toBeVisible()
+    await settled(page)
+    expect(await seriousViolations(page)).toEqual([])
+  })
 })
 
 /**
