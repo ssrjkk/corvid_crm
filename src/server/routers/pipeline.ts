@@ -6,7 +6,7 @@ import { StageKind, type Prisma } from "@/generated/prisma/client"
 import { isUniqueViolation } from "../invoice-number"
 import { hexColorSchema, requiredText } from "../validation"
 import { recordAudit } from "../audit"
-import { STAGES_MAX } from "@/lib/list-limits"
+import { STAGES_MAX, BOARD_DEAL_LIMIT } from "@/lib/list-limits"
 
 /**
  * Одинаковые имена этапов ломают шаблоны и путают воронку. Сравниваем без
@@ -48,7 +48,7 @@ export const pipelineRouter = router({
    * контактов воронки (V27 «ресурсы»: payload = то, что читает экран).
    */
   getStages: authedProcedure.query(async () => {
-    return prisma.pipelineStage.findMany({
+    const stages = await prisma.pipelineStage.findMany({
       // id — тай-брейкер: этапы с одинаковым order не должны менять местами
       // между запросами, иначе доска «прыгает» без единой правки.
       orderBy: [{ order: "asc" }, { id: "asc" }],
@@ -59,6 +59,10 @@ export const pipelineRouter = router({
         kind: true,
         order: true,
         deals: {
+          // Потолок на этап: доска не грузит всю базу сделок. Свежие сверху,
+          // id — тай-брейкер при равном updatedAt.
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: BOARD_DEAL_LIMIT,
           select: {
             id: true,
             title: true,
@@ -68,8 +72,12 @@ export const pipelineRouter = router({
             contact: { select: { firstName: true, lastName: true } },
           },
         },
+        _count: { select: { deals: true } },
       },
     })
+    // Полное число отдельным полем: UI показывает «Ещё N», а не притворяется,
+    // что на этапе ровно `deals.length` сделок.
+    return stages.map(({ _count, ...stage }) => ({ ...stage, dealCount: _count.deals }))
   }),
 
   createStage: adminProcedure

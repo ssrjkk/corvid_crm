@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { trpcToastMessage } from "@/server/error-format"
 import { makeCaller, resetDb, seedAuthor, seedStages } from "../helpers"
-import { STAGES_MAX } from "@/lib/list-limits"
+import { STAGES_MAX, BOARD_DEAL_LIMIT } from "@/lib/list-limits"
 
 beforeAll(async () => {
   await resetDb()
@@ -164,6 +164,26 @@ describe("pipeline: потолок и порядок", () => {
     expect(list.map((stage) => stage.id)).toEqual(
       [first.id, second.id].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     )
+  })
+
+  it("доска ограничивает сделки этапа, но отдаёт полное число", async () => {
+    const admin = makeCaller("ADMIN")
+    const stage = await admin.pipeline.createStage({ name: "Большой этап", color: "#7c5cff" })
+    // На одну больше потолка и одна посторонняя сделка на другом этапе.
+    const other = await admin.pipeline.createStage({ name: "Другой этап", color: "#22d3ee" })
+    await prisma.deal.createMany({
+      data: Array.from({ length: BOARD_DEAL_LIMIT + 1 }, (_, i) => ({
+        title: `Сделка ${i}`,
+        stageId: stage.id,
+      })),
+    })
+    await prisma.deal.create({ data: { title: "Чужая", stageId: other.id } })
+
+    const board = await admin.pipeline.getStages()
+    const column = board.find((row) => row.id === stage.id)!
+    expect(column.deals).toHaveLength(BOARD_DEAL_LIMIT)
+    expect(column.dealCount).toBe(BOARD_DEAL_LIMIT + 1)
+    expect(board.find((row) => row.id === other.id)!.dealCount).toBe(1)
   })
 })
 

@@ -93,7 +93,7 @@ function StageColumn({ stage, disabled }: { stage: Stage; disabled: boolean }) {
               style={stage.color ? { backgroundColor: stage.color } : undefined}
             />
             {stage.name}
-            <span className="ml-auto text-muted-foreground">{stage.deals.length}</span>
+            <span className="ml-auto text-muted-foreground">{stage.dealCount}</span>
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -105,6 +105,13 @@ function StageColumn({ stage, disabled }: { stage: Stage; disabled: boolean }) {
             </SortableContext>
             {stage.deals.length === 0 && (
               <p className="pt-6 text-center text-xs text-muted-foreground">Перетащите сделку сюда</p>
+            )}
+            {stage.dealCount > stage.deals.length && (
+              <p className="pt-1 text-center text-xs text-muted-foreground">
+                <Link href="/deals" className="hover:underline">
+                  Ещё {stage.dealCount - stage.deals.length} в «Сделках»
+                </Link>
+              </p>
             )}
           </div>
         </CardContent>
@@ -133,8 +140,16 @@ export default function PipelinePage() {
         if (!old) return old
         const movedDeal = old.flatMap((stage) => stage.deals).find((deal) => deal.id === id)
         if (!movedDeal) return old
+        const sourceStageId = old.find((stage) => stage.deals.some((deal) => deal.id === id))?.id
         return old.map((stage) => ({
           ...stage,
+          // Счётчик этапа тоже переезжает: иначе после drag он врёт до рефетча.
+          dealCount:
+            stage.id === stageId
+              ? stage.dealCount + 1
+              : stage.id === sourceStageId
+                ? stage.dealCount - 1
+                : stage.dealCount,
           deals:
             stage.id === stageId
               ? [...stage.deals.filter((deal) => deal.id !== id), movedDeal]
@@ -216,7 +231,7 @@ export default function PipelinePage() {
         </div>
         {!isEmpty && (
           <div className="text-sm text-muted-foreground">
-            Всего сделок: {stageList.reduce((sum, stage) => sum + stage.deals.length, 0)}
+            Всего сделок: {stageList.reduce((sum, stage) => sum + stage.dealCount, 0)}
           </div>
         )}
       </div>
