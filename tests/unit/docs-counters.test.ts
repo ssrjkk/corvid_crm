@@ -723,8 +723,10 @@ describe("проза о правах, лимитах, стеке и CI совп�
       label: "ротация бэкапов",
       must: "README.ru.md",
     },
-    { re: /(\d+) тестов a11y-проекта/g, want: full.byProject.a11y, label: "a11y-тестов в проекте", must: "README.ru.md" },
-    { re: /те же (\d+) a11y-тестов/g, want: full.byProject.a11y, label: "a11y-тестов в отдельном прогоне", must: "README.ru.md" },
+    // Срез окончания обязателен: «22 теста» и «16 тестов» — одна и та же величина,
+    // а жёсткая форма «тестов» молча выключала детектор ровно на 22.
+    { re: /(\d+) тест[а-яё]* a11y-проекта/g, want: full.byProject.a11y, label: "a11y-тестов в проекте", must: "README.ru.md" },
+    { re: /те же (\d+) a11y-тест[а-яё]*/g, want: full.byProject.a11y, label: "a11y-тестов в отдельном прогоне", must: "README.ru.md" },
     {
       re: /\+ (\d+) setup-логин/g,
       want: a11yRun.byProject.setup ?? 0,

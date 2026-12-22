@@ -558,6 +558,24 @@ test.describe("Мобильная оболочка (360px)", () => {
     await expect(page.getByLabel("Назад")).toBeVisible()
     await expectNoPageOverflow(page)
   })
+
+  // P4: ключевые экраны на 360px. Широкие таблицы и доски обязаны скроллиться
+  // внутри своего контейнера, а не растягивать страницу целиком.
+  test("ключевые страницы не дают горизонтальный скролл на 360px", async ({ page }) => {
+    for (const [path, heading] of [
+      ["/deals", "Сделки"],
+      ["/invoices", "Счета"],
+      ["/pipeline", "Воронка сделок"],
+      ["/leads", "Заявки"],
+      ["/settings/audit", "Журнал действий"],
+      ["/calendar", "Календарь"],
+    ] as const) {
+      await page.goto(path)
+      await expect(page.getByRole("heading", { name: heading })).toBeVisible()
+      await expect(page.getByText(/[Зз]агруз/)).toHaveCount(0)
+      await expectNoPageOverflow(page)
+    }
+  })
 })
 
 /**
