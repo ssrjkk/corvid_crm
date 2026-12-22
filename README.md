@@ -117,6 +117,17 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
 ## Security
 
 - Server-side role guards; the UI is not a trust boundary.
+- Audit and deletion: hard deletion stays the policy (no soft delete), but every
+  delete mutation and every access operation (employee create/enable/disable,
+  role change, password reset/change, session revoke) writes to the append-only
+  `AuditLog` inside the same transaction as the mutation: a rollback leaves no
+  trace and a successful mutation cannot lose its entry. Snapshots hold only
+  meaningful fields, never passwords, hashes or tokens; `actorId` is nulled when
+  the account is deleted and the entry survives. Only ADMIN can read the log
+  (`audit.list`, `/settings/audit`); there is no procedure to edit or delete entries.
+- Data boundary: the app is single-tenant by data — every account sees the same
+  CRM records and roles are the only boundary; `Deal.ownerId` is not an access
+  boundary. Multi-tenancy is outside the current contract.
 - Every environment requires `BETTER_AUTH_SECRET` with at least 32 characters
   and no whitespace; invalid secrets fail at module initialization. Generate a
   random secret (`npx auth secret`), not a memorable or repository-supplied value.
