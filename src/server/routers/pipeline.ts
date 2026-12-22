@@ -6,6 +6,7 @@ import { StageKind, type Prisma } from "@/generated/prisma/client"
 import { isUniqueViolation } from "../invoice-number"
 import { hexColorSchema, requiredText } from "../validation"
 import { recordAudit } from "../audit"
+import { STAGES_MAX } from "@/lib/list-limits"
 
 /**
  * Одинаковые имена этапов ломают шаблоны и путают воронку. Сравниваем без
@@ -48,7 +49,9 @@ export const pipelineRouter = router({
    */
   getStages: authedProcedure.query(async () => {
     return prisma.pipelineStage.findMany({
-      orderBy: { order: "asc" },
+      // id — тай-брейкер: этапы с одинаковым order не должны менять местами
+      // между запросами, иначе доска «прыгает» без единой правки.
+      orderBy: [{ order: "asc" }, { id: "asc" }],
       select: {
         id: true,
         name: true,
@@ -81,6 +84,15 @@ export const pipelineRouter = router({
     .mutation(async ({ input }) => {
       try {
         return await prisma.$transaction(async (tx) => {
+          // Потолок проверяется до записи и внутри транзакции: два админа
+          // не могут одновременно перешагнуть его парой «остался один слот».
+          const count = await tx.pipelineStage.count()
+          if (count >= STAGES_MAX) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `Этапов уже ${STAGES_MAX} — больше воронка не примет. Удалите пустой этап`,
+            })
+          }
           await assertStageNameFree(tx, input.name)
           return tx.pipelineStage.create({ data: input })
         })
