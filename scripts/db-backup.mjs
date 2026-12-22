@@ -5,6 +5,7 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  fstatSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -106,12 +107,15 @@ export async function encryptFile(input, output, key) {
  * GCM; недописанный output удаляется, чтобы полуфайл не выглядел копией.
  */
 export async function decryptFile(input, output, key) {
-  const size = statSync(input).size
-  if (size <= HEADER_BYTES + TAG_BYTES) throw new BackupError("Файл копии повреждён: слишком короткий")
   const header = Buffer.alloc(HEADER_BYTES)
   const tag = Buffer.alloc(TAG_BYTES)
+  // Размер читается с открытого дескриптора (fstat), а не с пути до open:
+  // между stat и open файл мог быть подменён (TOCTOU, CodeQL js/file-system-race).
   const fd = openSync(input, "r")
+  let size
   try {
+    size = fstatSync(fd).size
+    if (size <= HEADER_BYTES + TAG_BYTES) throw new BackupError("Файл копии повреждён: слишком короткий")
     readSync(fd, header, 0, HEADER_BYTES, 0)
     readSync(fd, tag, 0, TAG_BYTES, size - TAG_BYTES)
   } finally {
