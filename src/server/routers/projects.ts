@@ -8,6 +8,7 @@ import { assigneeSelect, buildExport, listPage } from "../list-query"
 import { utcDayWindow } from "../filters"
 import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone, isoDateOnly, projectStatusLabels } from "@/lib/labels"
+import { auditDate, recordAudit } from "../audit"
 import {
   exportRequestSchema,
   isoDaySchema,
@@ -186,7 +187,37 @@ export const projectsRouter = router({
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      return prisma.project.delete({ where: { id: input.id } })
-    }),
+    .mutation(({ ctx, input }) =>
+      prisma.$transaction(async (tx) => {
+        const before = await tx.project.findUnique({
+          where: { id: input.id },
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            startDate: true,
+            deadline: true,
+            dealId: true,
+            createdAt: true,
+          },
+        })
+        const deleted = await tx.project.delete({ where: { id: input.id } })
+        if (before) {
+          await recordAudit(tx, ctx, {
+            action: "project.delete",
+            entityType: "Project",
+            entityId: before.id,
+            before: {
+              name: before.name,
+              status: before.status,
+              startDate: auditDate(before.startDate),
+              deadline: auditDate(before.deadline),
+              dealId: before.dealId,
+              createdAt: auditDate(before.createdAt),
+            },
+          })
+        }
+        return deleted
+      })
+    ),
 })

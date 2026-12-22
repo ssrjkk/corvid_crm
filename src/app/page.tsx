@@ -14,8 +14,8 @@ import { Brand, BrandMark } from "@/components/layout/brand"
  */
 
 const stats = [
-  { value: "966", label: "тестов Vitest" },
-  { value: "86", label: "сценариев Playwright" },
+  { value: "975", label: "тестов Vitest" },
+  { value: "89", label: "сценариев Playwright" },
   { value: "0", label: "serious a11y-нарушений (axe-core)" },
   { value: "0", label: "high/critical по npm audit (и в prod)" },
 ] // Синхронизировать с README.ru.md и docs/index.html; цифры проверяет

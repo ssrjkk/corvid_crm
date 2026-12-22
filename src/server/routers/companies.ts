@@ -24,6 +24,7 @@ import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone } from "@/lib/labels"
 import { CustomEntityType } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
+import { auditDate, recordAudit } from "../audit"
 
 const companiesFilterSchema = instantRangeSchema.extend({ search: searchSchema })
 
@@ -209,7 +210,38 @@ export const companiesRouter = router({
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      return prisma.company.delete({ where: { id: input.id } })
-    }),
+    .mutation(({ ctx, input }) =>
+      prisma.$transaction(async (tx) => {
+        const before = await tx.company.findUnique({
+          where: { id: input.id },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            website: true,
+            createdAt: true,
+          },
+        })
+        // Связи (контакты/сделки/счета) отвязываются FK-политикой, поэтому
+        // снимок хранит саму компанию, а не её каскад: аудит — след действия,
+        // а не вторая копия базы.
+        const deleted = await tx.company.delete({ where: { id: input.id } })
+        if (before) {
+          await recordAudit(tx, ctx, {
+            action: "company.delete",
+            entityType: "Company",
+            entityId: before.id,
+            before: {
+              name: before.name,
+              email: before.email,
+              phone: before.phone,
+              website: before.website,
+              createdAt: auditDate(before.createdAt),
+            },
+          })
+        }
+        return deleted
+      })
+    ),
 })

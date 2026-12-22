@@ -7,6 +7,7 @@ import { UserRole } from "@/generated/prisma/client"
 import { createManagedUser } from "../user-admin"
 import { assigneeSelect } from "../list-query"
 import { LIMITS, passwordSchema, requiredEmailSchema, requiredText } from "../validation"
+import { auditDate, recordAudit } from "../audit"
 
 /**
  * Потолок справочника исполнителей. Больше — не помещается в селект формы,
@@ -94,14 +95,19 @@ export const usersRouter = router({
         }
         if (input.active) {
           if (!target.disabledAt) return { ...target, sessionsRevoked: 0 }
-          return {
-            ...(await tx.user.update({
-              where: { id: input.id },
-              data: { disabledAt: null },
-              select,
-            })),
-            sessionsRevoked: 0,
-          }
+          const updated = await tx.user.update({
+            where: { id: input.id },
+            data: { disabledAt: null },
+            select,
+          })
+          await recordAudit(tx, ctx, {
+            action: "user.activate",
+            entityType: "User",
+            entityId: target.id,
+            before: { disabledAt: auditDate(target.disabledAt) },
+            after: { disabledAt: null },
+          })
+          return { ...updated, sessionsRevoked: 0 }
         }
         if (target.disabledAt) return { ...target, sessionsRevoked: 0 }
         if (target.id === ctx.user.id) {
@@ -125,14 +131,23 @@ export const usersRouter = router({
           }
         }
         const revoked = await tx.session.deleteMany({ where: { userId: input.id } })
-        return {
-          ...(await tx.user.update({
-            where: { id: input.id },
-            data: { disabledAt: new Date() },
-            select,
-          })),
-          sessionsRevoked: revoked.count,
-        }
+        const updated = await tx.user.update({
+          where: { id: input.id },
+          data: { disabledAt: new Date() },
+          select,
+        })
+        await recordAudit(tx, ctx, {
+          action: "user.deactivate",
+          entityType: "User",
+          entityId: target.id,
+          before: { disabledAt: auditDate(target.disabledAt), role: target.role },
+          after: {
+            disabledAt: auditDate(updated.disabledAt),
+            role: updated.role,
+            sessionsRevoked: revoked.count,
+          },
+        })
+        return { ...updated, sessionsRevoked: revoked.count }
       })
     }),
 
@@ -167,7 +182,21 @@ export const usersRouter = router({
         role: z.nativeEnum(UserRole).default(UserRole.VIEWER),
       })
     )
-    .mutation(async ({ input }) => createManagedUser(input)),
+    .mutation(({ ctx, input }) =>
+      createManagedUser(input, {
+        onCreated: (tx, created) =>
+          recordAudit(tx, ctx, {
+            action: "user.create",
+            entityType: "User",
+            entityId: created.id,
+            after: {
+              name: created.name,
+              email: created.email,
+              role: created.role,
+            },
+          }),
+      })
+    ),
 
   /**
    * Смена собственного пароля. Старый пароль обязателен: сессии живут 7 дней,
@@ -208,12 +237,19 @@ export const usersRouter = router({
       const currentSessionId = ctx.session?.session.id
       const revoked = await prisma.$transaction(async (tx) => {
         await tx.account.update({ where: { id: account.id }, data: { password: passwordHash } })
-        return tx.session.deleteMany({
+        const deleted = await tx.session.deleteMany({
           where: {
             userId: ctx.user.id,
             ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
           },
         })
+        await recordAudit(tx, ctx, {
+          action: "user.password_change",
+          entityType: "User",
+          entityId: ctx.user.id,
+          after: { sessionsRevoked: deleted.count },
+        })
+        return deleted
       })
       return { sessionsRevoked: revoked.count }
     }),
@@ -224,11 +260,20 @@ export const usersRouter = router({
    */
   revokeSessions: accountProcedure.mutation(async ({ ctx }) => {
     const currentSessionId = ctx.session?.session.id
-    const revoked = await prisma.session.deleteMany({
-      where: {
-        userId: ctx.user.id,
-        ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
-      },
+    const revoked = await prisma.$transaction(async (tx) => {
+      const deleted = await tx.session.deleteMany({
+        where: {
+          userId: ctx.user.id,
+          ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
+        },
+      })
+      await recordAudit(tx, ctx, {
+        action: "user.sessions_revoke",
+        entityType: "User",
+        entityId: ctx.user.id,
+        after: { sessionsRevoked: deleted.count },
+      })
+      return deleted
     })
     return { sessionsRevoked: revoked.count }
   }),
@@ -271,6 +316,12 @@ export const usersRouter = router({
         }
         await tx.account.update({ where: { id: account.id }, data: { password: passwordHash } })
         const revoked = await tx.session.deleteMany({ where: { userId: target.id } })
+        await recordAudit(tx, ctx, {
+          action: "user.password_reset",
+          entityType: "User",
+          entityId: target.id,
+          after: { email: target.email, sessionsRevoked: revoked.count },
+        })
         return { id: target.id, email: target.email, sessionsRevoked: revoked.count }
       })
     }),
@@ -308,11 +359,19 @@ export const usersRouter = router({
             })
           }
         }
-        return tx.user.update({
+        const updated = await tx.user.update({
           where: { id: input.id },
           data: { role: input.role },
           select: { id: true, role: true },
         })
+        await recordAudit(tx, ctx, {
+          action: "user.role",
+          entityType: "User",
+          entityId: target.id,
+          before: { role: target.role },
+          after: { role: updated.role },
+        })
+        return updated
       })
     }),
 })

@@ -17,6 +17,7 @@ import { EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone } from "@/lib/labels"
 import { CustomEntityType } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
+import { auditDate, recordAudit } from "../audit"
 
 const contactsFilterSchema = instantRangeSchema.extend({ companyId: z.string().optional(), search: searchSchema })
 
@@ -186,7 +187,39 @@ export const contactsRouter = router({
 
   delete: adminProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      return prisma.contact.delete({ where: { id: input.id } })
-    }),
+    .mutation(({ ctx, input }) =>
+      prisma.$transaction(async (tx) => {
+        const before = await tx.contact.findUnique({
+          where: { id: input.id },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+            position: true,
+            companyId: true,
+            createdAt: true,
+          },
+        })
+        const deleted = await tx.contact.delete({ where: { id: input.id } })
+        if (before) {
+          await recordAudit(tx, ctx, {
+            action: "contact.delete",
+            entityType: "Contact",
+            entityId: before.id,
+            before: {
+              firstName: before.firstName,
+              lastName: before.lastName,
+              email: before.email,
+              phone: before.phone,
+              position: before.position,
+              companyId: before.companyId,
+              createdAt: auditDate(before.createdAt),
+            },
+          })
+        }
+        return deleted
+      })
+    ),
 })

@@ -1,8 +1,9 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Ban, ChevronDown, ChevronUp, Pencil, Plus, Save, Trash2, UserCheck, X } from "lucide-react"
+import { Ban, ChevronDown, ChevronUp, Pencil, Plus, Save, ScrollText, Trash2, UserCheck, X } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { Button } from "@/components/ui/button"
@@ -305,6 +306,18 @@ export default function SettingsPage() {
         <p className="text-muted-foreground">
           Этапы воронки, поля, доступ сотрудников и безопасность аккаунта
         </p>
+        {canDelete && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            nativeButton={false}
+            render={<Link href="/settings/audit" />}
+          >
+            <ScrollText className="mr-1 h-4 w-4" aria-hidden />
+            Журнал действий
+          </Button>
+        )}
       </div>
 
       {canDelete && (

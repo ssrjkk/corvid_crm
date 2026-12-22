@@ -22,8 +22,11 @@ const queries = all.filter((p) => p.type === "query").map((p) => p.path)
  * внутри транзакции. Остальные процедуры — только с сессией.
  */
 const ANON_PUBLIC = new Set(["onboarding.status", "onboarding.createFirstAdmin"])
-/** Список сотрудников содержит email и роли — это ADMIN-данные, не «чтение». */
-const VIEWER_ADMIN_ONLY_QUERIES = new Set(["users.list"])
+/**
+ * Админские чтения: список сотрудников содержит email и роли, журнал действий —
+ * след удалений и смен доступа. Это не «чтение CRM» для наблюдателя.
+ */
+const VIEWER_ADMIN_ONLY_QUERIES = new Set(["users.list", "audit.list"])
 /**
  * Личные действия аккаунта (смена своего пароля, завершение чужих сессий).
  * Правило «VIEWER только читает» относится к CRM, а не к собственной учётной

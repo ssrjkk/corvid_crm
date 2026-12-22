@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { StageKind, type Prisma } from "@/generated/prisma/client"
 import { isUniqueViolation } from "../invoice-number"
 import { hexColorSchema, requiredText } from "../validation"
+import { recordAudit } from "../audit"
 
 /**
  * Одинаковые имена этапов ломают шаблоны и путают воронку. Сравниваем без
@@ -179,9 +180,12 @@ export const pipelineRouter = router({
     }),
 
   /** Удаление разрешено только для пустого этапа. */
-  deleteStage: adminProcedure.input(z.object({ id: z.string() })).mutation(async ({ input }) => {
+  deleteStage: adminProcedure.input(z.object({ id: z.string() })).mutation(({ ctx, input }) => {
     return prisma.$transaction(async (tx) => {
-      const stage = await tx.pipelineStage.findUnique({ where: { id: input.id }, select: { id: true } })
+      const stage = await tx.pipelineStage.findUnique({
+        where: { id: input.id },
+        select: { id: true, name: true, kind: true, order: true, color: true },
+      })
       if (!stage) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Этап не найден — обновите страницу" })
       }
@@ -192,7 +196,19 @@ export const pipelineRouter = router({
           message: `На этапе ${dealsCount} сделок — сначала перенесите их`,
         })
       }
-      return tx.pipelineStage.delete({ where: { id: input.id } })
+      const deleted = await tx.pipelineStage.delete({ where: { id: input.id } })
+      await recordAudit(tx, ctx, {
+        action: "stage.delete",
+        entityType: "PipelineStage",
+        entityId: stage.id,
+        before: {
+          name: stage.name,
+          kind: stage.kind,
+          order: stage.order,
+          color: stage.color,
+        },
+      })
+      return deleted
     })
   }),
 

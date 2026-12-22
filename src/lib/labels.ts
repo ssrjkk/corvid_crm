@@ -327,6 +327,43 @@ export const invoiceStatusLabels: Record<string, string> = {
   CANCELLED: "Отменён",
 }
 
+/**
+ * Журнал действий (P1). Подписи живут рядом с остальными словарями: экран
+ * журнала не изобретает второй словарь, а неизвестный код показывается как
+ * есть — тихая подмена «Действие» скрыла бы новую мутацию без подписи.
+ */
+export const auditActionLabels: Record<string, string> = {
+  "activity.delete": "Удалена активность",
+  "company.delete": "Удалена компания",
+  "contact.delete": "Удалён контакт",
+  "custom_field.delete": "Удалено поле",
+  "deal.delete": "Удалена сделка",
+  "invoice.delete": "Удалён счёт",
+  "project.delete": "Удалён проект",
+  "stage.delete": "Удалён этап",
+  "task.delete": "Удалена задача",
+  "user.create": "Создан сотрудник",
+  "user.activate": "Включён аккаунт",
+  "user.deactivate": "Отключён аккаунт",
+  "user.role": "Изменена роль",
+  "user.password_change": "Сменён свой пароль",
+  "user.password_reset": "Сброшен пароль",
+  "user.sessions_revoke": "Завершены сессии",
+}
+
+export const auditEntityLabels: Record<string, string> = {
+  Activity: "Активность",
+  Company: "Компания",
+  Contact: "Контакт",
+  CustomField: "Поле",
+  Deal: "Сделка",
+  Invoice: "Счёт",
+  Project: "Проект",
+  PipelineStage: "Этап",
+  Task: "Задача",
+  User: "Сотрудник",
+}
+
 // Единый источник семантики бейджей (мягкая заливка + текст того же тона).
 // Текст подобран по WCAG-контрасту 4.5:1+ на своей подложке (axe-core гейт):
 // emerald-700 = 4.65 на emerald-500/15 (600 давал 3.16 — ловилось a11y-гейтом

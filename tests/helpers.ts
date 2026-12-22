@@ -5,6 +5,7 @@ import type { UserRole } from "@/generated/prisma/client"
 
 /** Очищает бизнес-таблицы в порядке, безопасном по внешним ключам. */
 export async function resetDb() {
+  await prisma.auditLog.deleteMany()
   await prisma.invoiceItem.deleteMany()
   await prisma.invoice.deleteMany()
   await prisma.invoiceSequence.deleteMany()

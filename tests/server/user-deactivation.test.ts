@@ -7,7 +7,7 @@ import { appRouter } from "@/server/routers/_app"
 import { ruAuthError } from "@/lib/auth-errors"
 import { DISABLED_ACCOUNT_MESSAGE } from "@/lib/auth"
 import { resetRateLimits } from "@/lib/rate-limit"
-import { makeCaller, resetDb } from "../helpers"
+import { makeCaller, resetDb, seedAuthor } from "../helpers"
 
 /**
  * Волна D «Отключение сотрудника» (V39 «Доступ»).
@@ -61,6 +61,9 @@ async function createEmployee(name: string, role: "ADMIN" | "MANAGER" | "VIEWER"
 
 beforeAll(async () => {
   await resetDb()
+  // Аудит setActive ссылается на актора внешним ключом; в живой установке
+  // сессия всегда указывает на существующего пользователя.
+  await seedAuthor()
 })
 
 beforeEach(() => {

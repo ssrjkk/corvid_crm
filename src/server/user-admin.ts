@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server"
 import { hashPassword } from "better-auth/crypto"
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
 import { prisma } from "@/lib/prisma"
-import type { UserRole } from "@/generated/prisma/client"
+import type { Prisma, UserRole } from "@/generated/prisma/client"
 
 /**
  * Аккаунты сотрудников (V39 «Доступ»).
@@ -34,12 +34,20 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
 
-async function createCredentialUser(input: {
-  name: string
-  email: string
-  password: string
-  role: UserRole
-}): Promise<ManagedUser> {
+async function createCredentialUser(
+  input: {
+    name: string
+    email: string
+    password: string
+    role: UserRole
+  },
+  /**
+   * Хук выполняется В ТОЙ ЖЕ транзакции, что и создание пользователя: аудит
+   * создания не может пережить откат и не может потеряться после коммита.
+   * Пароль в хук не передаётся — только безопасные поля `ManagedUser`.
+   */
+  onCreated?: (tx: Prisma.TransactionClient, user: ManagedUser) => Promise<void>,
+): Promise<ManagedUser> {
   const email = normalizeEmail(input.email)
   const passwordHash = await hashPassword(input.password)
   const id = randomUUID()
@@ -65,6 +73,7 @@ async function createCredentialUser(input: {
           password: passwordHash,
         },
       })
+      await onCreated?.(tx, user)
       return user
     })
   } catch (error) {
@@ -84,13 +93,16 @@ async function createCredentialUser(input: {
 }
 
 /** Создание сотрудника админом (роль выбирается явно). */
-export function createManagedUser(input: {
-  name: string
-  email: string
-  password: string
-  role: UserRole
-}): Promise<ManagedUser> {
-  return createCredentialUser(input)
+export function createManagedUser(
+  input: {
+    name: string
+    email: string
+    password: string
+    role: UserRole
+  },
+  options: { onCreated?: (tx: Prisma.TransactionClient, user: ManagedUser) => Promise<void> } = {},
+): Promise<ManagedUser> {
+  return createCredentialUser(input, options.onCreated)
 }
 
 /**
