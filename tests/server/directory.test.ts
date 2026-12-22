@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { LIMITS } from "@/server/validation"
+import { DETAIL_ACTIVITY_LIMIT } from "@/lib/list-limits"
+import { prisma } from "@/lib/prisma"
 import { makeCaller, resetDb, seedAuthor, seedStages } from "../helpers"
 
 const admin = makeCaller("ADMIN")
@@ -173,5 +175,41 @@ describe("activities.create — автор и размер содержания"
     await expect(
       admin.activities.create({ content: "x".repeat(LIMITS.text + 1) })
     ).rejects.toMatchObject({ code: "BAD_REQUEST", message: /до 2000 символов/ })
+  })
+})
+
+describe("карточки записей: лента активностей ограничена", () => {
+  it("сделка, контакт и компания отдают последние DETAIL_ACTIVITY_LIMIT и полное число", async () => {
+    const owner = await admin.companies.create({ name: "ООО Длинная история" })
+    const contact = await admin.contacts.create({ firstName: "Лента", companyId: owner.id })
+    const deal = await admin.deals.create({
+      title: "Сделка с длинной историей",
+      companyId: owner.id,
+      contactId: contact.id,
+    })
+    const base = Date.UTC(2026, 0, 1)
+    await prisma.activity.createMany({
+      data: Array.from({ length: DETAIL_ACTIVITY_LIMIT + 5 }, (_, i) => ({
+        type: "NOTE" as const,
+        content: `Лента ${i}`,
+        dealId: deal.id,
+        contactId: contact.id,
+        createdAt: new Date(base + i * 1000),
+      })),
+    })
+
+    const loadedDeal = await admin.deals.getById({ id: deal.id })
+    expect(loadedDeal?.activities).toHaveLength(DETAIL_ACTIVITY_LIMIT)
+    expect(loadedDeal?.activityTotal).toBe(DETAIL_ACTIVITY_LIMIT + 5)
+    // Свежие сверху: последняя запись набора — первая в ленте.
+    expect(loadedDeal?.activities[0].content).toBe(`Лента ${DETAIL_ACTIVITY_LIMIT + 4}`)
+
+    const loadedContact = await admin.contacts.getById({ id: contact.id })
+    expect(loadedContact?.activities).toHaveLength(DETAIL_ACTIVITY_LIMIT)
+    expect(loadedContact?.activityTotal).toBe(DETAIL_ACTIVITY_LIMIT + 5)
+
+    const loadedCompany = await admin.companies.getById({ id: owner.id })
+    expect(loadedCompany?.activities).toHaveLength(DETAIL_ACTIVITY_LIMIT)
+    expect(loadedCompany?.activityTotal).toBe(DETAIL_ACTIVITY_LIMIT + 5)
   })
 })

@@ -13,7 +13,14 @@ type TimelineActivity = {
   deal?: { id: string; title: string } | null
 }
 
-export function ActivityTimeline({ activities }: { activities: TimelineActivity[] }) {
+export function ActivityTimeline({
+  activities,
+  total,
+}: {
+  activities: TimelineActivity[]
+  /** Сколько активностей всего; если больше показанных — внизу сноска. */
+  total?: number
+}) {
   if (activities.length === 0) {
     return <p className="text-sm text-muted-foreground">Активностей пока нет</p>
   }
@@ -48,6 +55,11 @@ export function ActivityTimeline({ activities }: { activities: TimelineActivity[
           )}
         </div>
       ))}
+      {total !== undefined && total > activities.length && (
+        <p className="text-xs text-muted-foreground">
+          Показаны последние {activities.length} из {total} активностей
+        </p>
+      )}
     </div>
   )
 }

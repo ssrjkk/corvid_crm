@@ -520,7 +520,7 @@ export default function DealDetail({ dealId }: { dealId: string }) {
               </Dialog>
             </CardHeader>
             <CardContent>
-              <ActivityTimeline activities={deal.activities} />
+              <ActivityTimeline activities={deal.activities} total={deal.activityTotal} />
             </CardContent>
           </Card>
         </div>
