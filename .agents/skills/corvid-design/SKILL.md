@@ -232,14 +232,15 @@ status>` из `@/components/status-badge`, цвета/лейблы — толь�
   1 fields + 9 destructive + 3 naming + 7 palette + 7 viewer + 15 a11y + 6 guard.
 - Нюансы: vitest exclude e2e/** (иначе подберёт Playwright-спеки); Next 16 не типчекает tests/ (исключены из tsconfig — их проверяет Vitest);
   аудит зависимостей (`npm audit`, Dependabot) закрыт по факту, а не игнорированием:
-  транзитивный minimatch принудительно ^11.0.1 через `overrides` для eslint,
-  @eslint/config-array, @typescript-eslint/typescript-estree, @ts-morph/common
+  транзитивный minimatch принудительно ^11.0.10 через `overrides` для eslint,
+  @eslint/config-array, @typescript-eslint/typescript-estree, @ts-morph/common,
+  parse5, vite и mysql2 подняты там же до исправленных версий
   (копия 3.1.5 под eslint-config-next вне уязвимого диапазона и не трогается),
   shadcn-CLI — в devDependencies, поэтому deepmerge 4.3.1 (CVE-2026-93753, патча нет)
   живёт только в dev-графе; алерт закрыт как tolerable risk с причиной.
   vitest 5.1.0 ПРИНЯТ (интеграция с Dependabot-мёржами remote, ребейз V22-V26 поверх):
   tinypool и @vitest/mocker исчезли из дерева целиком — 2 critical устранены без
-  overrides; текущий `npm audit` = 1 low (minimatch в dev-цепочке eslint), `--omit=dev` = 0. 18.11.2026
+  overrides; текущий `npm audit` = 0 (22.12.2026), `--omit=dev` = 0. 18.11.2026
   picomatch ReDoS (CVE-2026-112366 / GHSA-fc5q-39xc-vjpf) накрыл всю glob-цепочку
   (21 high), но в тот же день совет ОТОЗВАН как «not a security issue»;
   19.11.2026 `npm audit` и `--omit=dev` = 0 уязвимостей без изменения зависимостей.
