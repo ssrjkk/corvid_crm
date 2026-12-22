@@ -86,9 +86,9 @@ tRPC-процедура не фильтрует записи по автору, 
 без CI — ожидается уже запущенный `npm run start`. Демо-аккаунты: `npm run db:seed-demo`
 сеет ОБА аккаунта идемпотентно (админ test@corvid.dev и зритель viewer@corvid.dev) — оба `Test12345!`.
 
-## Качество: 1008 vitest + 89 e2e, всё зелёное
+## Качество: 1010 vitest + 89 e2e, всё зелёное
 
-- **Vitest:** 93 файлаа / 1008 тестов
+- **Vitest:** 94 файлааа / 1010 тестов
 - **tRPC:** 15 роутеров / 74 процедуры
 - **Playwright:** 10 файлов (8 специй + 2 setup) / 89 тестов
 
@@ -204,6 +204,8 @@ Next.js 16 (App Router, Cache Components, Partial Prerender) · React 19 · Type
 Обязательные переменные окружения: `DATABASE_URL`, `BETTER_AUTH_SECRET` (≥32 символов, `npx auth secret`), `BETTER_AUTH_URL` — точный адрес, по которому открывается приложение: better-auth отбивает запросы с чужим `Origin` (403 INVALID_ORIGIN). Для `db:backup`/`db:restore` обязателен ещё `BACKUP_KEY` (≥32 символов, хранится вне репозитория).
 
 Порядок выкладки: `npm run db:backup` → `npx prisma migrate deploy` → `npm run build` → старт сервера. Миграции применяются до старта, бэкап — до миграций (sqlite-файл возвращается на место при откате). Схема без миграции не пройдёт и CI: `npm run db:check` (exit 2 = дрейф).
+
+Проба живости: `GET /api/health` отвечает `200 {"ok":true,"db":"up"}`, когда база читается, и `503 {"ok":false,"db":"down"}` иначе. Без сессии и без данных CRM — годится для балансировщика.
 
 ## Лицензия
 
