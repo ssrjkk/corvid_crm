@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { prisma } from "@/lib/prisma"
 import { trpcToastMessage } from "@/server/error-format"
 import { makeCaller, resetDb, seedAuthor, seedStages } from "../helpers"
+import { STAGES_MAX } from "@/lib/list-limits"
 
 beforeAll(async () => {
   await resetDb()
@@ -118,8 +119,7 @@ describe("pipeline: управление этапами", () => {
     expect(moved.closedAt).not.toBeNull()
   })
 
-  it("смена типа этапа приводит статусы стоящих на нём сделок", async () => {
-    const admin = makeCaller("ADMIN")
+  it("смена типа этапа приводит статусы стоящих на нём сделок", async () => {    const admin = makeCaller("ADMIN")
     const stage = await admin.pipeline.createStage({ name: "Этап под смену типа" })
     const deal = await admin.deals.create({ title: "Сделка на смене типа", stageId: stage.id })
     expect(deal.status).toBe("OPEN")
@@ -133,6 +133,37 @@ describe("pipeline: управление этапами", () => {
     loaded = await admin.deals.getById({ id: deal.id })
     expect(loaded?.status).toBe("OPEN")
     expect(loaded?.closedAt).toBeNull()
+  })
+})
+
+describe("pipeline: потолок и порядок", () => {
+  beforeEach(async () => {
+    await resetDb()
+    await seedAuthor()
+  })
+
+  it("createStage отклоняется на потолке, а не подрезает доску", async () => {
+    await prisma.pipelineStage.createMany({
+      data: Array.from({ length: STAGES_MAX }, (_, i) => ({
+        name: `Этап ${i + 1}`,
+        order: i,
+        color: "#7c5cff",
+      })),
+    })
+    await expect(
+      makeCaller("ADMIN").pipeline.createStage({ name: "Лишний", color: "#7c5cff" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    expect(await prisma.pipelineStage.count()).toBe(STAGES_MAX)
+  })
+
+  it("getStages детерминирован при равном order", async () => {
+    const admin = makeCaller("ADMIN")
+    const first = await admin.pipeline.createStage({ name: "Первый", color: "#111111", order: 7 })
+    const second = await admin.pipeline.createStage({ name: "Второй", color: "#222222", order: 7 })
+    const list = await admin.pipeline.getStages()
+    expect(list.map((stage) => stage.id)).toEqual(
+      [first.id, second.id].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    )
   })
 })
 
