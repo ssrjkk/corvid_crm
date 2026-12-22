@@ -5,6 +5,7 @@ import {
   type RateWindow,
   clientKey,
   consume,
+  resetKey,
   resetRateLimits,
   trackedKeyCount,
 } from "@/lib/rate-limit"
@@ -53,6 +54,18 @@ describe("фиксированное окно (#186)", () => {
     expect(consume("webhook-verso", "1.1.1.1", W, T0).allowed).toBe(false)
     expect(consume("webhook-verso", "2.2.2.2", W, T0).allowed).toBe(true)
     expect(consume("trpc", "1.1.1.1", W, T0).allowed).toBe(true)
+  })
+
+  it("resetKey освобождает только своё окно", () => {
+    for (let i = 0; i < W.limit; i++) consume("password-change", "user-1", W, T0)
+    consume("password-change", "user-2", W, T0)
+    expect(consume("password-change", "user-1", W, T0).allowed).toBe(false)
+
+    resetKey("password-change", "user-1")
+
+    // Своё окно обнулено, чужое и другие области не задеты.
+    expect(consume("password-change", "user-1", W, T0)).toMatchObject({ allowed: true, remaining: 2 })
+    expect(consume("password-change", "user-2", W, T0).allowed).toBe(true)
   })
 
   it("память конечна: карта не растёт за MAX_KEYS", () => {

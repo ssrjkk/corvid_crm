@@ -3,6 +3,7 @@ import { router, anonymousProcedure } from "../trpc"
 import { prisma } from "@/lib/prisma"
 import { bootstrapFirstAdmin, setupTokenRequired } from "../user-admin"
 import { LIMITS, passwordSchema, requiredEmailSchema, requiredText } from "../validation"
+import { assertPasswordPolicy } from "../password-policy"
 
 /**
  * Мастер первого запуска (V39 «Доступ»).
@@ -32,5 +33,8 @@ export const onboardingRouter = router({
         setupToken: z.string().max(200).optional(),
       })
     )
-    .mutation(async ({ input }) => bootstrapFirstAdmin(input)),
+    .mutation(({ input }) => {
+      assertPasswordPolicy(input.password, input)
+      return bootstrapFirstAdmin(input)
+    }),
 })

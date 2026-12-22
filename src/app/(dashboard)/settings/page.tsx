@@ -3,7 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Ban, ChevronDown, ChevronUp, Pencil, Plus, Save, ScrollText, Trash2, UserCheck, X } from "lucide-react"
+import { Ban, ChevronDown, ChevronUp, Eye, EyeOff, Pencil, Plus, Save, ScrollText, Trash2, UserCheck, X } from "lucide-react"
 import { toast } from "sonner"
 import { trpc } from "@/lib/trpc/client"
 import { Button } from "@/components/ui/button"
@@ -28,6 +28,7 @@ import { usePermissions } from "@/lib/use-permissions"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { ResetPasswordDialog } from "@/components/reset-password-dialog"
 import { PICKER_INPUT } from "@/lib/list-limits"
+import { passwordStrength } from "@/lib/password-strength"
 
 export default function SettingsPage() {
   // Правка этапов воронки — adminProcedure на сервере, гейт в UI должен совпадать.
@@ -249,12 +250,15 @@ export default function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("")
   const [newPassword, setNewPassword] = useState("")
   const [repeatPassword, setRepeatPassword] = useState("")
+  const [showPasswords, setShowPasswords] = useState(false)
+  const strength = passwordStrength(newPassword)
 
   const changePassword = trpc.users.changePassword.useMutation({
     onSuccess: (result) => {
       setCurrentPassword("")
       setNewPassword("")
       setRepeatPassword("")
+      setShowPasswords(false)
       toast.success(
         result.sessionsRevoked
           ? `Пароль изменён, другие сессии завершены: ${result.sessionsRevoked}`
@@ -423,7 +427,7 @@ export default function SettingsPage() {
               <Label htmlFor="password-current">Текущий пароль</Label>
               <Input
                 id="password-current"
-                type="password"
+                type={showPasswords ? "text" : "password"}
                 value={currentPassword}
                 onChange={(event) => setCurrentPassword(event.target.value)}
                 autoComplete="current-password"
@@ -434,20 +438,21 @@ export default function SettingsPage() {
               <Label htmlFor="password-new">Новый пароль</Label>
               <Input
                 id="password-new"
-                type="password"
+                type={showPasswords ? "text" : "password"}
                 value={newPassword}
                 onChange={(event) => setNewPassword(event.target.value)}
                 autoComplete="new-password"
                 minLength={8}
                 maxLength={128}
                 required
+                aria-describedby="password-policy"
               />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="password-repeat">Повторите новый</Label>
               <Input
                 id="password-repeat"
-                type="password"
+                type={showPasswords ? "text" : "password"}
                 value={repeatPassword}
                 onChange={(event) => setRepeatPassword(event.target.value)}
                 autoComplete="new-password"
@@ -460,6 +465,45 @@ export default function SettingsPage() {
               {changePassword.isPending ? "Меняю…" : "Сменить пароль"}
             </Button>
           </form>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p id="password-policy" className="text-sm text-muted-foreground">
+                Не короче 8 символов; не должен содержать email или имя аккаунта.
+                {newPassword && (
+                  <>
+                    {" "}
+                    Надёжность:{" "}
+                    <span
+                      aria-live="polite"
+                      className={
+                        strength.label === "Слабый"
+                          ? "font-medium text-destructive"
+                          : strength.label === "Средний"
+                            ? "font-medium text-amber-700 dark:text-amber-300"
+                            : "font-medium text-emerald-700 dark:text-emerald-400"
+                      }
+                    >
+                      {strength.label}
+                    </span>
+                  </>
+                )}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-pressed={showPasswords}
+                onClick={() => setShowPasswords((value) => !value)}
+              >
+                {showPasswords ? (
+                  <EyeOff className="mr-1 h-4 w-4" aria-hidden />
+                ) : (
+                  <Eye className="mr-1 h-4 w-4" aria-hidden />
+                )}
+                {showPasswords ? "Скрыть пароли" : "Показать пароли"}
+              </Button>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
             <p className="text-sm text-muted-foreground">
               Вышли с чужого устройства и забыли выйти? Завершите все сессии, кроме этой.

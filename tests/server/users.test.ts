@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { createCallerFactory, type Context } from "@/server/trpc"
 import { appRouter } from "@/server/routers/_app"
 import { makeCaller, resetDb, seedAuthor } from "../helpers"
+import { resetRateLimits } from "@/lib/rate-limit"
 
 beforeAll(async () => {
   await resetDb()
@@ -35,6 +36,20 @@ describe("первый запуск (V39)", () => {
   it("на пустой базе мастер открыт", async () => {
     const status = await makeCaller("ANON").onboarding.status()
     expect(status).toEqual({ needsSetup: true, setupTokenRequired: false })
+  })
+
+  it("слабый пароль отклоняется до создания ADMIN", async () => {
+    await expect(
+      makeCaller("ANON").onboarding.createFirstAdmin({
+        name: "Админ",
+        email: "admin@example.com",
+        password: "password1",
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("распространённый"),
+    })
+    expect(await prisma.user.count()).toBe(0)
   })
 
   it("создаёт ADMIN и закрывает мастер навсегда", async () => {
@@ -116,6 +131,20 @@ describe("users: управление доступом (V39)", () => {
         password: "StrongPass123",
       })
     ).rejects.toMatchObject({ code: "CONFLICT" })
+  })
+
+  it("политика пароля: частый пароль и пароль с email отклоняются", async () => {
+    const admin = makeCaller("ADMIN")
+    await expect(
+      admin.users.create({ name: "Иван", email: "ivan@example.com", password: "password1" })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("распространённый"),
+    })
+    await expect(
+      admin.users.create({ name: "Иван", email: "ivan@example.com", password: "IvanStrong123" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Пароль не должен содержать email" })
+    expect(await prisma.user.count({ where: { email: "ivan@example.com" } })).toBe(0)
   })
 
   it("нельзя оставить систему без администратора", async () => {
@@ -316,6 +345,57 @@ describe("пароли и сессии", () => {
         newPassword: "NewStrong456",
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+  })
+
+  it("перебор текущего пароля упирается в окно по пользователю", async () => {
+    resetRateLimits()
+    const viewer = makeCaller("VIEWER", { sessionId: CURRENT_SESSION })
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expect(
+        viewer.users.changePassword({
+          currentPassword: `wrong-${attempt}`,
+          newPassword: "AnotherPass789",
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    }
+    // Даже верный текущий пароль не обходит исчерпанное окно.
+    await expect(
+      viewer.users.changePassword({
+        currentPassword: "NewStrong456",
+        newPassword: "AnotherPass789",
+      })
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" })
+
+    resetRateLimits()
+    // После сброса окна успешная смена проходит; возвращаем пароль обратно.
+    await expect(
+      viewer.users.changePassword({
+        currentPassword: "NewStrong456",
+        newPassword: "AnotherPass789",
+      })
+    ).resolves.toMatchObject({ sessionsRevoked: expect.any(Number) })
+    await expect(
+      viewer.users.changePassword({
+        currentPassword: "AnotherPass789",
+        newPassword: "NewStrong456",
+      })
+    ).resolves.toBeTruthy()
+  })
+
+  it("политика: пароль с именем владельца отклоняется", async () => {
+    resetRateLimits()
+    await expect(
+      makeCaller("VIEWER", { sessionId: CURRENT_SESSION }).users.changePassword({
+        currentPassword: "NewStrong456",
+        newPassword: "Тестовый123",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Пароль не должен содержать имя" })
+  })
+
+  it("сброс: пароль с email цели отклоняется без записи", async () => {
+    await expect(
+      makeCaller("ADMIN").users.resetPassword({ id: targetId, password: "TargetStrong123" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Пароль не должен содержать email" })
   })
 
   it("«выйти везде» доступно VIEWER и сохраняет текущую сессию", async () => {
