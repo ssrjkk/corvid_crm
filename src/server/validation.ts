@@ -114,6 +114,53 @@ export const passwordSchema = z
   .min(8, "Пароль — не короче 8 символов")
   .max(128, "Пароль — не длиннее 128 символов")
 
+/**
+ * Частые пароли: короткий локальный список вместо внешнего сервиса утечек.
+ * Точное сравнение по нижнему регистру — это дешёвый отсев очевидного,
+ * а не оценка стойкости.
+ */
+const COMMON_PASSWORDS = new Set([
+  "password",
+  "password1",
+  "12345678",
+  "123456789",
+  "qwerty123",
+  "qwertyuiop",
+  "admin123",
+  "letmein1",
+  "iloveyou",
+  "welcome1",
+  "changeme",
+  "corvid123",
+])
+
+/**
+ * Проблема пароля с учётом личности владельца или `null`, если её нет.
+ *
+ * Пароль не должен повторять то, что о владельце знает любой: local-part
+ * email или слова имени. Порог длины (3 для email, 4 для имени) отсекает
+ * случайные совпадения коротких токенов. Сообщение показывается как есть,
+ * поэтому оно на русском и без подробностей о самом пароле.
+ */
+export function passwordProblem(
+  password: string,
+  identity: { email?: string | null; name?: string | null } = {},
+): string | null {
+  const lower = password.toLowerCase()
+  if (COMMON_PASSWORDS.has(lower)) {
+    return "Пароль слишком распространённый — придумайте другой"
+  }
+  const local = identity.email?.split("@")[0]?.trim().toLowerCase()
+  if (local && local.length >= 3 && lower.includes(local)) {
+    return "Пароль не должен содержать email"
+  }
+  const tokens = (identity.name ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u)
+  if (tokens.some((token) => token.length >= 4 && lower.includes(token))) {
+    return "Пароль не должен содержать имя"
+  }
+  return null
+}
+
 /** Телефон: только лимит — форматов слишком много для регексов. */
 export const phoneSchema = z
   .string()

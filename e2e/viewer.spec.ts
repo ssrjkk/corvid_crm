@@ -112,20 +112,30 @@ test.describe("Роль VIEWER: только чтение", () => {
 
     // Неверный текущий пароль обязан отказывать до записи: успех очищает все
     // три поля, ошибка оставляет значения — это и есть признак завершения.
-    await changePassword("WrongPassword123", "TempViewer123!")
+    await changePassword("WrongPassword123", "TempPass12345!")
     await expect(page.getByText("Текущий пароль неверен")).toBeVisible()
     await expect(currentInput).toHaveValue("WrongPassword123")
 
     let temporaryPassword = false
     try {
+      // Индикатор и показ паролей: подсказка считается на клиенте, но тип поля
+      // переключается только явной кнопкой.
+      await newInput.fill("TempPass12345!")
+      await expect(page.getByText("Надёжный")).toBeVisible()
+      await expect(newInput).toHaveAttribute("type", "password")
+      await page.getByRole("button", { name: "Показать пароли" }).click()
+      await expect(newInput).toHaveAttribute("type", "text")
+      await page.getByRole("button", { name: "Скрыть пароли" }).click()
+      await expect(newInput).toHaveAttribute("type", "password")
+
       // Меняем демо-пароль и возвращаем: спек не должен ломать setup-viewer
       // повторного прогона. finally восстанавливает пароль, если упало между.
-      await changePassword("Test12345!", "TempViewer123!")
+      await changePassword("Test12345!", "TempPass12345!")
       await expect(currentInput).toHaveValue("")
       temporaryPassword = true
       await expect(page.getByText(/^Пароль изменён/).first()).toBeVisible()
 
-      await changePassword("TempViewer123!", "Test12345!")
+      await changePassword("TempPass12345!", "Test12345!")
       await expect(currentInput).toHaveValue("")
       temporaryPassword = false
 
@@ -137,7 +147,7 @@ test.describe("Роль VIEWER: только чтение", () => {
       await expect(page.getByRole("alertdialog")).toHaveCount(0)
     } finally {
       if (temporaryPassword) {
-        await changePassword("TempViewer123!", "Test12345!").catch(() => {})
+        await changePassword("TempPass12345!", "Test12345!").catch(() => {})
       }
     }
   })

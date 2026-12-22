@@ -32,7 +32,9 @@ analytics in one application. The full Russian documentation is in
 - ADMIN, MANAGER and VIEWER roles.
 - Password change with current-password proof revokes every other session; an ADMIN can
   reset an employee's password, which revokes all of that employee's sessions. "Sign out
-  everywhere" keeps the current session.
+  everywhere" keeps the current session. Password-change attempts are capped at 5 per
+  5 minutes per user id, and a new password must not be a common one or contain the
+  owner's email local-part or name words.
 
 ## Quick start
 

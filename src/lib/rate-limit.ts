@@ -34,6 +34,13 @@ export const TRPC_GLOBAL_WINDOW: RateWindow = { limit: 6000, windowMs: 60_000 }
 
 export const RATE_LIMIT_MESSAGE = "Слишком много запросов. Подождите немного"
 
+/**
+ * Попытки смены собственного пароля: ключ — id пользователя, а не адрес.
+ * Украденная сессия не должна перебирать текущий пароль; успешная смена
+ * сбрасывает окно (`resetKey`), чтобы честный пользователь не копил отказы.
+ */
+export const PASSWORD_WINDOW: RateWindow = { limit: 5, windowMs: 5 * 60_000 }
+
 const buckets = new Map<string, Bucket>()
 // Только два фиксированных scope + ключ "*" попадают сюда, не клиентские ключи.
 const globalBuckets = new Map<string, Bucket>()
@@ -118,6 +125,11 @@ function evictIfNeeded(now: number) {
 export function resetRateLimits(): void {
   buckets.clear()
   globalBuckets.clear()
+}
+
+/** Сброс окна одного ключа: успешная операция не должна копить прошлые отказы. */
+export function resetKey(scope: string, key: string): void {
+  buckets.delete(`${scope}|${key}`)
 }
 
 /** Для тестов и диагностики: сколько клиентских ключей сейчас живёт в памяти. */

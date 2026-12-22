@@ -8,6 +8,8 @@ import { createManagedUser } from "../user-admin"
 import { assigneeSelect } from "../list-query"
 import { LIMITS, passwordSchema, requiredEmailSchema, requiredText } from "../validation"
 import { auditDate, recordAudit } from "../audit"
+import { assertPasswordPolicy } from "../password-policy"
+import { consume, PASSWORD_WINDOW, RATE_LIMIT_MESSAGE, resetKey } from "@/lib/rate-limit"
 
 /**
  * Потолок справочника исполнителей. Больше — не помещается в селект формы,
@@ -182,8 +184,9 @@ export const usersRouter = router({
         role: z.nativeEnum(UserRole).default(UserRole.VIEWER),
       })
     )
-    .mutation(({ ctx, input }) =>
-      createManagedUser(input, {
+    .mutation(({ ctx, input }) => {
+      assertPasswordPolicy(input.password, input)
+      return createManagedUser(input, {
         onCreated: (tx, created) =>
           recordAudit(tx, ctx, {
             action: "user.create",
@@ -196,7 +199,7 @@ export const usersRouter = router({
             },
           }),
       })
-    ),
+    }),
 
   /**
    * Смена собственного пароля. Старый пароль обязателен: сессии живут 7 дней,
@@ -217,6 +220,13 @@ export const usersRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // Окно по id пользователя: украденная сессия не должна перебирать
+      // текущий пароль, а смена адреса не даёт нового бюджета.
+      const gate = consume("password-change", ctx.user.id, PASSWORD_WINDOW)
+      if (!gate.allowed) {
+        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: RATE_LIMIT_MESSAGE })
+      }
+      assertPasswordPolicy(input.newPassword, ctx.user)
       if (input.currentPassword === input.newPassword) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -251,6 +261,8 @@ export const usersRouter = router({
         })
         return deleted
       })
+      // Успех сбрасывает окно: честный пользователь не копит прошлые отказы.
+      resetKey("password-change", ctx.user.id)
       return { sessionsRevoked: revoked.count }
     }),
 
@@ -307,6 +319,8 @@ export const usersRouter = router({
             message: "Пользователь не найден — обновите страницу",
           })
         }
+        // Политика знает email цели только здесь; отказ откатывает транзакцию.
+        assertPasswordPolicy(input.password, target)
         const account = await tx.account.findFirst({
           where: { userId: target.id, providerId: CREDENTIAL_PROVIDER },
           select: { id: true },
