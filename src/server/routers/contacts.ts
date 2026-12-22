@@ -13,7 +13,7 @@ import { resolveFieldValues } from "../custom-fields"
 import { authorSelect, buildExport, listPage, withCustomFieldColumns } from "../list-query"
 import { createdAtWindow, searchOr } from "../filters"
 import { exportRequestSchema, instantRangeSchema, listPageSchema, searchSchema } from "../validation"
-import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { DETAIL_ACTIVITY_LIMIT, EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone } from "@/lib/labels"
 import { CustomEntityType } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
@@ -92,7 +92,7 @@ export const contactsRouter = router({
   getById: authedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input }) => {
-      return prisma.contact.findUnique({
+      const contact = await prisma.contact.findUnique({
         where: { id: input.id },
         include: {
           company: true,
@@ -101,16 +101,22 @@ export const contactsRouter = router({
             orderBy: { createdAt: "desc" },
           },
           activities: {
+            // Лента не архив: последние DETAIL_ACTIVITY_LIMIT, полное число — в _count.
             include: { user: { select: authorSelect }, deal: true },
-            orderBy: { createdAt: "desc" },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: DETAIL_ACTIVITY_LIMIT,
           },
           // V33: кастомные поля контакта — в порядке, заданном админом.
           customFields: {
             orderBy: { field: { order: "asc" } },
             include: { field: true },
           },
+          _count: { select: { activities: true } },
         },
       })
+      if (!contact) return null
+      const { _count, ...rest } = contact
+      return { ...rest, activityTotal: _count.activities }
     }),
 
   create: authedProcedure

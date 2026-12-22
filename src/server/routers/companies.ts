@@ -20,7 +20,7 @@ import {
   listPageSchema,
   searchSchema,
 } from "../validation"
-import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { DETAIL_ACTIVITY_LIMIT, EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dayKeyInZone } from "@/lib/labels"
 import { CustomEntityType } from "@/generated/prisma/client"
 import type { Prisma } from "@/generated/prisma/client"
@@ -121,19 +121,25 @@ export const companiesRouter = router({
       if (!company) return null
 
       // Activity has no direct company relation, so collect all activity
-      // that belongs to the company's contacts or deals.
-      const activities = await prisma.activity.findMany({
-        where: {
-          OR: [
-            { contact: { companyId: input.id } },
-            { deal: { companyId: input.id } },
-          ],
-        },
-        include: { deal: true, contact: true, user: { select: authorSelect } },
-        orderBy: { createdAt: "desc" },
-      })
+      // that belongs to the company's contacts or deals. Лента ограничена
+      // последними DETAIL_ACTIVITY_LIMIT; полное число — отдельным count.
+      const activityWhere = {
+        OR: [
+          { contact: { companyId: input.id } },
+          { deal: { companyId: input.id } },
+        ],
+      }
+      const [activities, activityTotal] = await Promise.all([
+        prisma.activity.findMany({
+          where: activityWhere,
+          include: { deal: true, contact: true, user: { select: authorSelect } },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: DETAIL_ACTIVITY_LIMIT,
+        }),
+        prisma.activity.count({ where: activityWhere }),
+      ])
 
-      return { ...company, activities }
+      return { ...company, activities, activityTotal }
     }),
 
   create: authedProcedure

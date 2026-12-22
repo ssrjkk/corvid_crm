@@ -175,7 +175,7 @@ export default function CompanyDetail({ companyId }: { companyId: string }) {
               <CardTitle>История активностей</CardTitle>
             </CardHeader>
             <CardContent>
-              <ActivityTimeline activities={company.activities} />
+              <ActivityTimeline activities={company.activities} total={company.activityTotal} />
             </CardContent>
           </Card>
         </div>

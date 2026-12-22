@@ -19,7 +19,7 @@ import {
 import { resolveFieldValues } from "../custom-fields"
 import { assigneeSelect, authorSelect, buildExport, listPage, ownerSelect, withCustomFieldColumns } from "../list-query"
 import { createdAtWindow, searchOr, valueWindow } from "../filters"
-import { EXPORT_ROW_MAX } from "@/lib/list-limits"
+import { DETAIL_ACTIVITY_LIMIT, EXPORT_ROW_MAX } from "@/lib/list-limits"
 import { dealStatusLabels, dayKeyInZone } from "@/lib/labels"
 import { roundMoney } from "@/lib/money"
 import { stateForStage } from "../deal-state"
@@ -135,7 +135,7 @@ export const dealsRouter = router({
   getById: authedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input }) => {
-      return prisma.deal.findUnique({
+      const deal = await prisma.deal.findUnique({
         where: { id: input.id },
         include: {
           stage: true,
@@ -152,12 +152,18 @@ export const dealsRouter = router({
             orderBy: { createdAt: "desc" },
           },
           activities: {
+            // Лента не архив: последние DETAIL_ACTIVITY_LIMIT, полное число — в _count.
             include: { user: { select: authorSelect }, contact: true },
-            orderBy: { createdAt: "desc" },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: DETAIL_ACTIVITY_LIMIT,
           },
           project: true,
+          _count: { select: { activities: true } },
         },
       })
+      if (!deal) return null
+      const { _count, ...rest } = deal
+      return { ...rest, activityTotal: _count.activities }
     }),
 
   create: authedProcedure

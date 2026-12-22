@@ -250,7 +250,7 @@ export default function ContactDetail({ contactId }: { contactId: string }) {
               </Dialog>
             </CardHeader>
             <CardContent>
-              <ActivityTimeline activities={contact.activities} />
+              <ActivityTimeline activities={contact.activities} total={contact.activityTotal} />
             </CardContent>
           </Card>
         </div>
