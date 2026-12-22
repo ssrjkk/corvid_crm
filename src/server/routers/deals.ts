@@ -82,8 +82,11 @@ export const dealsRouter = router({
           where,
           include: {
             stage: true,
-            company: true,
-            contact: true,
+            // Список читает только имя компании и имя контакта: полные ряды
+            // (адрес, сайт, заметки, email/телефон контакта) ехали в каждый
+            // из 50 элементов страницы зря. Карточка по-прежнему берёт всё.
+            company: { select: { id: true, name: true } },
+            contact: { select: { id: true, firstName: true, lastName: true } },
             owner: { select: ownerSelect },
             _count: {
               select: { tasks: true, activities: true },

@@ -100,3 +100,66 @@ describe("проекции пользователя в чужих списках
     expect(keySet(row, "users.assignable")).toEqual(AUTHOR_KEYS)
   })
 })
+
+/**
+ * W4, продолжение: тяжёлые поля ехали не только у пользователей. Список
+ * читает два-три поля связи (имя компании, имя контакта, название сделки), а
+ * `include: { company: true }` привозил в каждый из 50 элементов страницы
+ * адрес, сайт, описание и реквизиты. Проекции закреплены множеством ключей:
+ * возврат полного ряда краснит тест.
+ */
+describe("проекции связей в списках: только то, что читает экран", () => {
+  const COMPANY_KEYS = ["id", "name"]
+  const CONTACT_KEYS = ["firstName", "id", "lastName"]
+  const DEAL_KEYS = ["id", "title"]
+  const PROJECT_KEYS = ["id", "name"]
+
+  it("сделки, активности, проекты и задачи", async () => {
+    const admin = makeCaller("ADMIN")
+    const deal = await admin.deals.create({ title: "Сделка проекции", companyId, contactId })
+    const project = await admin.projects.create({ name: "Проект проекции", dealId: deal.id })
+    await admin.tasks.create({ title: "Задача проекции", dealId: deal.id, projectId: project.id })
+
+    const deals = await admin.deals.getAll()
+    const dealRow = deals.items.find((row) => row.id === deal.id)!
+    expect(keySet(dealRow.company, "deals.getAll company")).toEqual(COMPANY_KEYS)
+    expect(keySet(dealRow.contact, "deals.getAll contact")).toEqual(CONTACT_KEYS)
+
+    const activities = await admin.activities.getAll()
+    const activity = activities.items.find((row) => row.content === "Заметка на сделке")!
+    expect(keySet(activity.deal, "activities.getAll deal")).toEqual(DEAL_KEYS)
+    expect(keySet(activity.contact, "activities.getAll contact")).toEqual(CONTACT_KEYS)
+
+    const projects = await admin.projects.getAll()
+    const projectRow = projects.items.find((row) => row.id === project.id)!
+    expect(keySet(projectRow.deal, "projects.getAll deal")).toEqual(DEAL_KEYS)
+
+    const tasks = await admin.tasks.getAll()
+    const task = tasks.items.find((row) => row.title === "Задача проекции")!
+    expect(keySet(task.deal, "tasks.getAll deal")).toEqual(DEAL_KEYS)
+    expect(keySet(task.project, "tasks.getAll project")).toEqual(PROJECT_KEYS)
+  })
+
+  it("счета и заявки", async () => {
+    const admin = makeCaller("ADMIN")
+    const invoice = await admin.invoices.create({
+      companyId,
+      contactId,
+      dealId,
+      items: [{ name: "Работа", qty: 1, price: 100 }],
+    })
+    const invoices = await admin.invoices.getAll()
+    const invoiceRow = invoices.items.find((row) => row.id === invoice.id)!
+    expect(keySet(invoiceRow.company, "invoices.getAll company")).toEqual(COMPANY_KEYS)
+    expect(keySet(invoiceRow.contact, "invoices.getAll contact")).toEqual(CONTACT_KEYS)
+    expect(keySet(invoiceRow.deal, "invoices.getAll deal")).toEqual(DEAL_KEYS)
+
+    const lead = await admin.leads.create({ name: "Заявка проекции", email: "proj@example.com" })
+    const converted = await admin.leads.convert({ id: lead.id })
+    const leads = await admin.leads.getAll()
+    const row = leads.items.find((item) => item.id === lead.id)!
+    expect(row.dealId).toBe(converted.dealId)
+    expect(keySet(row.contact, "leads.getAll contact")).toEqual(CONTACT_KEYS)
+    expect(keySet(row.deal, "leads.getAll deal")).toEqual(DEAL_KEYS)
+  })
+})

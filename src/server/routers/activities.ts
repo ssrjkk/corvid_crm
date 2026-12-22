@@ -13,8 +13,9 @@ export const activitiesRouter = router({
       (page) =>
         prisma.activity.findMany({
           include: {
-            deal: true,
-            contact: true,
+            // Список показывает «Сделка: …» и «Контакт: Имя Фамилия» — только эти поля.
+            deal: { select: { id: true, title: true } },
+            contact: { select: { id: true, firstName: true, lastName: true } },
             user: { select: authorSelect },
           },
           orderBy: { createdAt: "desc" },
