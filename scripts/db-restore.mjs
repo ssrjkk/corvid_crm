@@ -3,7 +3,7 @@ import { closeSync, constants, copyFileSync, createReadStream, existsSync, mkdte
 import { createHash } from "node:crypto"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { BACKUP_DIR, DB_PATH, createBackup, diffSnapshot, snapshotCounts } from "./db-backup.mjs"
+import { BACKUP_DIR, DB_PATH, backupKey, createBackup, decryptFile, diffSnapshot, isEncryptedFile, snapshotCounts } from "./db-backup.mjs"
 import { acquireDatabaseLease } from "./db-access-lock.mjs"
 
 class RestoreError extends Error {}
@@ -21,9 +21,13 @@ export function parseRestoreArgs(argv) {
   return { backup: positional[0], force: flags.includes("--force") }
 }
 
-function readSnapshot(path) {
+function assertSelfContained(path) {
   const side = SIDECARS.filter((suffix) => existsSync(path + suffix))
   if (side.length) throw new RestoreError(`Копия не самодостаточна: рядом с ${path} лежат ${side.join(", ")}`)
+}
+
+function readSnapshot(path) {
+  assertSelfContained(path)
   const bytes = Buffer.alloc(20)
   const fd = openSync(path, "r")
   try {
@@ -81,28 +85,43 @@ function assertTargetFree(target) {
   }
 }
 
-export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACKUP_DIR, force = false }) {
+export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACKUP_DIR, force = false, key = null }) {
   if (!existsSync(backup)) throw new RestoreError(`Копия не найдена: ${backup}`)
   const existing = existsSync(target)
   const sameFile = existing && statSync(backup).dev === statSync(target).dev && statSync(backup).ino === statSync(target).ino
   if (resolve(backup) === resolve(target) || sameFile) throw new RestoreError("Копия и цель — один и тот же файл")
-  const snapshot = readSnapshot(backup)
-  if (existing && !force) throw new RestoreError(`${target} уже существует — для перезаписи нужен --force`)
+  // Самостоятельность проверяется у ИСХОДНОГО пути: после расшифровки во временный
+  // каталог чужие wal/shm рядом с копией перестали бы быть видны.
+  assertSelfContained(backup)
+  const encrypted = isEncryptedFile(backup)
+  if (encrypted && !key) {
+    throw new RestoreError("Копия зашифрована: задайте BACKUP_KEY (тот же ключ, что при создании)")
+  }
 
-  const lease = acquireDatabaseLease(target, true)
+  const leaseHeld = []
   let stagingDir
   let safety
   let replaced = false
   try {
-    if (existing) assertTargetFree(target)
     stagingDir = mkdtempSync(join(dirname(target), ".restoring-"))
+    const input = join(stagingDir, "input.db")
+    if (encrypted) await decryptFile(backup, input, key)
+    else copyFileSync(backup, input, constants.COPYFILE_EXCL)
+    const snapshot = readSnapshot(input)
+    if (existing && !force) throw new RestoreError(`${target} уже существует — для перезаписи нужен --force`)
+
+    const lease = acquireDatabaseLease(target, true)
+    leaseHeld.push(lease)
+    if (existing) assertTargetFree(target)
     const staging = join(stagingDir, "snapshot.db")
-    copyFileSync(backup, staging, constants.COPYFILE_EXCL)
+    copyFileSync(input, staging, constants.COPYFILE_EXCL)
     const staged = readSnapshot(staging)
     const problems = diffSnapshot(snapshot.tables, staged.tables)
     if (problems.length) throw new RestoreError(`Промежуточная копия отличается: ${problems.join("; ")}`)
     const hash = await fileHash(staging)
-    safety = existing ? (await createBackup({ dbPath: target, backupDir, lease })).target : null
+    safety = existing
+      ? (await createBackup({ dbPath: target, backupDir, lease, key })).target
+      : null
     for (const suffix of SIDECARS) rmSync(target + suffix, { force: true })
     renameSync(staging, target)
     replaced = true
@@ -116,7 +135,10 @@ export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACK
     if (replaced && safety) {
       try {
         const rollback = join(stagingDir, "rollback.db")
-        copyFileSync(safety, rollback, constants.COPYFILE_EXCL)
+        // Страховочная копия создана с тем же ключом: перед подменой её нужно
+        // расшифровать, иначе в рабочую базу ляжет шифртекст.
+        if (key && isEncryptedFile(safety)) await decryptFile(safety, rollback, key)
+        else copyFileSync(safety, rollback, constants.COPYFILE_EXCL)
         for (const suffix of SIDECARS) rmSync(target + suffix, { force: true })
         renameSync(rollback, target)
       } catch (rollbackError) {
@@ -131,14 +153,14 @@ export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACK
     try {
       if (stagingDir) rmSync(stagingDir, { recursive: true, force: true })
     } finally {
-      lease.close()
+      for (const lease of leaseHeld) lease.close()
     }
   }
 }
 
 async function main() {
   const args = parseRestoreArgs(process.argv.slice(2))
-  const result = await restoreBackup(args)
+  const result = await restoreBackup({ ...args, key: backupKey() })
   console.log(`Восстановлено: ${result.target} из ${args.backup} (${result.tables} таблиц, ${result.rows} строк)` +
     (result.safety ? `; прежнее состояние: ${result.safety}` : ""))
   console.log("Дальше: npx prisma migrate status, затем запуск приложения")

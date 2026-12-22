@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { createBackup, selectBackupsToDelete } from "../../scripts/db-backup.mjs"
+import { createBackup, decryptFile, isEncryptedFile, selectBackupsToDelete } from "../../scripts/db-backup.mjs"
 import { restoreBackup } from "../../scripts/db-restore.mjs"
 import { acquireDatabaseLease } from "../../scripts/db-access-lock.mjs"
 import { pathToFileURL } from "node:url"
@@ -13,33 +13,68 @@ const DB_PATH = path.join(ROOT, "backup-restore-drift.db")
 const DB_URL = `file:${DB_PATH}`
 const BACKUP_DIR = path.join(ROOT, "backups", "db-drift")
 const MARKER = path.join(BACKUP_DIR, "не-бэкап.txt")
+/** Ключ владельца в тестах: CLI требует его всегда, поэтому он в env по умолчанию. */
+const BACKUP_KEY = "drill-key-0123456789-abcdefghijklmnop"
 
 type Run = { status: number; out: string }
 
 function runScript(script: string, args: string[] = [], env: Record<string, string> = {}): Run {
   const res = spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
-    env: { ...process.env, DATABASE_URL: DB_URL, BACKUP_DIR, ...env },
+    env: { ...process.env, DATABASE_URL: DB_URL, BACKUP_DIR, BACKUP_KEY, ...env },
   })
   return { status: res.status ?? -1, out: `${res.stdout ?? ""}${res.stderr ?? ""}` }
 }
 
-function runRestore(backup: string, args: string[] = []): Run {
-  return runScript("scripts/db-restore.mjs", [backup, ...args])
+function runRestore(backup: string, args: string[] = [], env: Record<string, string> = {}): Run {
+  return runScript("scripts/db-restore.mjs", [backup, ...args], env)
 }
 
 /** Компании-маркеры: по ним сверяем источник, копию и восстановленную базу. */
+function companyNames(db: Database.Database): string[] {
+  return (
+    db
+      .prepare("SELECT name FROM Company WHERE name LIKE 'drift-%' ORDER BY name")
+      .all() as { name: string }[]
+  ).map((r) => r.name)
+}
+
 function companies(dbPath: string): string[] {
   const db = new Database(dbPath)
   try {
-    return (
-      db
-        .prepare("SELECT name FROM Company WHERE name LIKE 'drift-%' ORDER BY name")
-        .all() as { name: string }[]
-    ).map((r) => r.name)
+    return companyNames(db)
   } finally {
     db.close()
   }
+}
+
+/**
+ * Копия на диске теперь шифртекст: открывать её как SQLite можно только после
+ * расшифровки тем же ключом, что у CLI. Цель восстановления остаётся открытой
+ * базой, поэтому `companies(DB_PATH)` работает как раньше.
+ */
+async function withSnapshot<T>(dbPath: string, run: (db: Database.Database) => T): Promise<T> {
+  if (!isEncryptedFile(dbPath)) {
+    const db = new Database(dbPath)
+    try {
+      return run(db)
+    } finally {
+      db.close()
+    }
+  }
+  const temp = `${dbPath}.decrypted-${process.pid}`
+  await decryptFile(dbPath, temp, BACKUP_KEY)
+  const db = new Database(temp)
+  try {
+    return run(db)
+  } finally {
+    db.close()
+    fs.rmSync(temp, { force: true })
+  }
+}
+
+async function snapshotCompanies(dbPath: string): Promise<string[]> {
+  return withSnapshot(dbPath, companyNames)
 }
 
 function insertCompany(db: Database.Database, name: string) {
@@ -58,7 +93,7 @@ function dirEntries(): string[] {
 }
 
 function copies(): string[] {
-  return dirEntries().filter((f) => /^corvid-.*\.db$/.test(f))
+  return dirEntries().filter((f) => /^corvid-.*\.db(\.enc)?$/.test(f))
 }
 
 let reader: Database.Database | null = null
@@ -100,7 +135,7 @@ afterAll(() => {
 })
 
 describe("db:backup — полнота копии (волна A)", () => {
-  it("копия содержит все закоммиченные строки, пока читатель держит старый снимок", () => {
+  it("копия содержит все закоммиченные строки, пока читатель держит старый снимок", async () => {
     // Тот самый конкурент, который ломал прежнюю форму: открытая транзакция
     // чтения не даёт слить wal в основной файл.
     reader = new Database(DB_PATH)
@@ -124,18 +159,13 @@ describe("db:backup — полнота копии (волна A)", () => {
     ).toEqual([])
 
     const copy = path.join(BACKUP_DIR, copies()[0])
-    expect(companies(copy), "копия потеряла закоммиченные компании").toEqual([
+    expect(await snapshotCompanies(copy), "копия потеряла закоммиченные компании").toEqual([
       "drift-01-base",
       "drift-02-committed-under-reader",
       "drift-03-committed-under-reader",
     ])
 
-    const check = new Database(copy, { readonly: true, fileMustExist: true })
-    try {
-      expect(check.pragma("quick_check", { simple: true })).toBe("ok")
-    } finally {
-      check.close()
-    }
+    expect(await withSnapshot(copy, (db) => db.pragma("quick_check", { simple: true }))).toBe("ok")
     expect(dirEntries().filter((f) => /-(wal|shm)$/.test(f)), "рядом с копией есть wal/shm").toEqual([])
 
     reader.exec("commit")
@@ -143,7 +173,7 @@ describe("db:backup — полнота копии (волна A)", () => {
     reader = null
   })
 
-  it("два снапшота подряд не перезаписывают друг друга", () => {
+  it("два снапшота подряд не перезаписывают друг друга", async () => {
     // Разница в одну секунду между запусками — то окно, в котором прежняя форма
     // писала в одно и то же имя.
     const before = copies().length
@@ -153,13 +183,13 @@ describe("db:backup — полнота копии (волна A)", () => {
     expect(second.status, `второй бэкап упал: ${second.out}`).toBe(0)
     expect(copies().length, `копий после двух запусков: ${copies().join(", ")}`).toBe(before + 2)
     for (const f of copies()) {
-      expect(companies(path.join(BACKUP_DIR, f)), `${f} не полная`).toHaveLength(3)
+      expect(await snapshotCompanies(path.join(BACKUP_DIR, f)), `${f} не полная`).toHaveLength(3)
     }
   })
 })
 
 describe("db:backup — отказ на испорченном входе", () => {
-  it("BACKUP_KEEP меньше 1 отклоняется ДО любых удалений", () => {
+  it("BACKUP_KEEP меньше 1 отклоняется ДО любых удалений", async () => {
     const keeper = path.join(BACKUP_DIR, "corvid-20200101-000000.db")
     fs.writeFileSync(keeper, "предыдущая копия")
     const run = runScript("scripts/db-backup.mjs", [], { BACKUP_KEEP: "-1" })
@@ -170,7 +200,7 @@ describe("db:backup — отказ на испорченном входе", () =
     fs.rmSync(keeper)
   })
 
-  it("некорректный BACKUP_KEEP не трактуется молча как «по умолчанию»", () => {
+  it("некорректный BACKUP_KEEP не трактуется молча как «по умолчанию»", async () => {
     for (const value of ["0", "abc", "2.5", ""]) {
       const run = runScript("scripts/db-backup.mjs", [], { BACKUP_KEEP: value })
       expect(run.status, `BACKUP_KEEP=${JSON.stringify(value)} принят без ошибки`).not.toBe(0)
@@ -178,13 +208,13 @@ describe("db:backup — отказ на испорченном входе", () =
     }
   })
 
-  it("битая база даёт русское объяснение и не создаёт копии", () => {
+  it("битая база даёт русское объяснение и не создаёт копии", async () => {
     const broken = path.join(ROOT, "backup-restore-broken.db")
     fs.writeFileSync(broken, "это не база sqlite, а текст")
     const before = copies()
     const run = spawnSync(process.execPath, ["scripts/db-backup.mjs"], {
       encoding: "utf8",
-      env: { ...process.env, DATABASE_URL: `file:${broken}`, BACKUP_DIR },
+      env: { ...process.env, DATABASE_URL: `file:${broken}`, BACKUP_DIR, BACKUP_KEY },
     })
     const out = `${run.stdout ?? ""}${run.stderr ?? ""}`
     // Скрипт успевает взять лизинг на `<путь>.access.db` — убирать и его,
@@ -200,7 +230,7 @@ describe("db:backup — отказ на испорченном входе", () =
 })
 
 describe("db:backup — ротация", () => {
-  it("хранит keep свежих копий, не трогает чужие файлы и всегда оставляет новую", () => {
+  it("хранит keep свежих копий, не трогает чужие файлы и всегда оставляет новую", async () => {
     // Копии от предыдущих проверок накопились — убираем, чтобы «осталось ровно
     // две» означало именно ротацию, а не историю файла.
     for (const f of copies()) fs.unlinkSync(path.join(BACKUP_DIR, f))
@@ -224,13 +254,53 @@ describe("db:backup — ротация", () => {
   })
 })
 
+describe("db:backup — шифрование копий (P2.4)", () => {
+  it("короткий ключ отклоняется, а копия CLI не открывается как SQLite", async () => {
+    const before = copies()
+    const short = runScript("scripts/db-backup.mjs", [], { BACKUP_KEY: "short" })
+    expect(short.status, "короткий BACKUP_KEY принят").not.toBe(0)
+    expect(short.out).toMatch(/BACKUP_KEY/)
+    expect(copies(), "отказ с ключом всё равно создал копию").toEqual(before)
+
+    const ok = runScript("scripts/db-backup.mjs")
+    expect(ok.status, `бэкап упал: ${ok.out}`).toBe(0)
+    const fresh = copies().filter((f) => !before.includes(f))
+    expect(fresh, `новая копия не одна: ${fresh.join(", ")}`).toHaveLength(1)
+    expect(fresh[0]).toMatch(/\.db\.enc$/)
+    const file = path.join(BACKUP_DIR, fresh[0])
+    expect(isEncryptedFile(file), "копия не в формате шифрования").toBe(true)
+    // Открытый SQLite начинается с «SQLite format 3».
+    expect(fs.readFileSync(file).subarray(0, 16).toString("latin1")).not.toContain("SQLite format 3")
+  })
+
+  it("неверный ключ не трогает цель, верный восстанавливает и шифрует страховку", async () => {
+    const encrypted = copies().filter((f) => f.endsWith(".enc")).sort()
+    expect(encrypted.length, "нет зашифрованной копии").toBeGreaterThan(0)
+    const backup = path.join(BACKUP_DIR, encrypted[encrypted.length - 1])
+    const bytesBefore = fs.readFileSync(DB_PATH)
+
+    const wrong = runRestore(backup, ["--force"], {
+      BACKUP_KEY: "wrong-key-0123456789-abcdefghijklmnop",
+    })
+    expect(wrong.status, "неверный ключ прошёл").not.toBe(0)
+    expect(wrong.out).toMatch(/BACKUP_KEY|расшифровать/)
+    expect(fs.readFileSync(DB_PATH).equals(bytesBefore), "цель изменена отказом").toBe(true)
+
+    const right = runRestore(backup, ["--force"])
+    expect(right.status, `восстановление упало: ${right.out}`).toBe(0)
+    const safety = right.out.match(/прежнее состояние: (.+)/)?.[1]?.trim()
+    expect(safety, "страховочная копия не названа").toBeTruthy()
+    expect(isEncryptedFile(safety!), "страховка перед восстановлением не зашифрована").toBe(true)
+  })
+})
+
 describe("db:restore — возврат из проверенной копии (волна A)", () => {
   function newestCopy(): string | null {
     const list = copies()
     return list.length ? path.join(BACKUP_DIR, list[list.length - 1]) : null
   }
 
-  it("восстановление возвращает состояние снапшота и остаётся обратимым", () => {
+  it("восстановление возвращает состояние снапшота и остаётся обратимым", async () => {
     const before = companies(DB_PATH)
     expect(before.length, "нет данных для снапшота").toBeGreaterThan(0)
     const run = runScript("scripts/db-backup.mjs", [], { BACKUP_KEEP: "20" })
@@ -275,10 +345,10 @@ describe("db:restore — возврат из проверенной копии (
     expect(status.out).toMatch(/up to date/)
   })
 
-  it("wal/shm целевой базы не домешиваются в восстановленный файл", () => {
+  it("wal/shm целевой базы не домешиваются в восстановленный файл", async () => {
     const backup = newestCopy()
     expect(backup, "нет копии из предыдущей проверки").not.toBeNull()
-    const expected = companies(backup!)
+    const expected = await snapshotCompanies(backup!)
     // Оставленный приложением wal рядом с целью: без его удаления SQLite
     // домешает старые кадры в восстановленный файл.
     fs.writeFileSync(DB_PATH + "-wal", "старые кадры")
@@ -290,7 +360,7 @@ describe("db:restore — возврат из проверенной копии (
     expect(companies(DB_PATH), "восстановленная база читается иначе, чем копия").toEqual(expected)
   })
 
-  it("осиротевший wal от удалённой цели не воскрешает удалённые строки", () => {
+  it("осиротевший wal от удалённой цели не воскрешает удалённые строки", async () => {
     // Класс тише предыдущего: оператор удалил основной файл, а wal остался.
     // Цель отсутствует → согласие и захват не нужны, и именно тогда прежняя
     // форма (`rmSync(target)`) оставляла сайдкары: SQLite поднимал из wal
@@ -300,7 +370,7 @@ describe("db:restore — возврат из проверенной копии (
     expect(backupRun.status, `бэкап упал: ${backupRun.out}`).toBe(0)
     const backup = newestCopy()
     expect(backup, "копия не создана").not.toBeNull()
-    const expected = companies(backup!)
+    const expected = await snapshotCompanies(backup!)
 
     // Писатель, ушедший без close(): committed-кадр остаётся в wal живым.
     const ghost = "drift-97-orphan-wal"
@@ -333,7 +403,7 @@ describe("db:restore — возврат из проверенной копии (
     )
   })
 
-  it("без явного согласия живая база не перезаписывается", () => {
+  it("без явного согласия живая база не перезаписывается", async () => {
     const backup = newestCopy()
     expect(backup, "нет копии из предыдущей проверки").not.toBeNull()
     const bytesBefore = fs.readFileSync(DB_PATH)
@@ -343,7 +413,7 @@ describe("db:restore — возврат из проверенной копии (
     expect(fs.readFileSync(DB_PATH).equals(bytesBefore), "байты цели изменились").toBe(true)
   })
 
-  it("битый или неполный вход оставляет цель нетронутой", () => {
+  it("битый или неполный вход оставляет цель нетронутой", async () => {
     const backup = newestCopy()
     expect(backup, "нет копии из предыдущей проверки").not.toBeNull()
     const bytesBefore = fs.readFileSync(DB_PATH)
@@ -376,7 +446,7 @@ describe("db:restore — возврат из проверенной копии (
     expect(noArgs.out).toMatch(/использован|usage|аргумент/i)
   })
 
-  it("валидная, но чужая база не принимается", () => {
+  it("валидная, но чужая база не принимается", async () => {
     // Отдельный класс: файл — корректная SQLite, но не база Corvid. Молча
     // восстановить её поверх рабочей CRM — значит потерять схему приложения.
     const foreign = path.join(ROOT, "backup-restore-foreign.db")
@@ -520,7 +590,7 @@ describe("сохранность при коллизиях и отказах", (
 
   it("отказ проверки после подмены откатывает прежнее состояние", async () => {
     await fixture(async (source, directory) => {
-      const { target: backup } = await createBackup({ dbPath: source, backupDir: directory })
+      const { target: backup } = await createBackup({ dbPath: source, backupDir: directory, key: BACKUP_KEY })
       const writer = new Database(source)
       insertCompany(writer, "drift-rollback-sentinel")
       writer.close()
@@ -535,7 +605,7 @@ describe("сохранность при коллизиях и отказах", (
         };
         syncBuiltinESMExports();
         const { restoreBackup } = await import(${JSON.stringify(restoreUrl)});
-        await restoreBackup(${JSON.stringify({ backup, target: source, backupDir: directory, force: true })});
+        await restoreBackup(${JSON.stringify({ backup, target: source, backupDir: directory, force: true, key: BACKUP_KEY })});
       `
       const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" })
       expect(result.status).not.toBe(0)
