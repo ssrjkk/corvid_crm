@@ -1477,10 +1477,10 @@ async function sweepWave3(request: APIRequestContext) {
 }
 
 /** Локальная дата YYYY-MM-DD: dueDate хранится как date-only, UTC сдвинул бы день. */
-function isoLocalToday(): string {
+function isoLocalMidMonth(): string {
   const d = new Date()
   const pad = (n: number) => String(n).padStart(2, "0")
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-15`
 }
 
 /**
@@ -1664,7 +1664,8 @@ test.describe("Детальные маршруты показывают данн
     const taskTitle = `${W3} Встреча`
     await createW3(request, "tasks.create", {
       title: taskTitle,
-      dueDate: isoLocalToday(),
+      // Use the 15th: the calendar intentionally renders adjacent-month days.
+      dueDate: isoLocalMidMonth(),
       dealId: deal.id,
     })
 
