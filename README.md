@@ -156,7 +156,7 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
   Next.js hydration emits inline scripts — measured 2026-12-02: 16 on `/dashboard`, 19 on
   `/`, and the same E2E test compares both counts with the build under test. `unsafe-eval`
   is absent from the production header and asserted separately.
-- Experimental `sri` adds `integrity=sha256` to some chunk tags, not all: measured 6 of 22
+- Experimental `sri` adds `integrity=sha256` to some chunk tags, not all: measured 6 of 23
   `<script src>` tags on `/dashboard`, 6 of 15 on `/`, and 0 of 1 stylesheet — the E2E run
   compares these same pairs against a live measurement of the build under test, so a changed
   build turns the test red instead of leaving the docs stale. Every chunk is

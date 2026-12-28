@@ -27,10 +27,23 @@ updates:
         # tests/unit/dependabot-config.test.ts.
         exclude-patterns:
           - "@trpc/*"
+          - "prisma"
+          - "@prisma/*"
+      prisma:
+        patterns:
+          - "prisma"
+          - "@prisma/*"
+        update-types: ["minor", "patch"]
       trpc:
         patterns:
           - "@trpc/*"
     ignore:
+      # Prisma 8 is not compatible with better-auth's current Prisma <=7 peer range.
+      # Revisit after the authentication stack supports Prisma 8; keep security updates enabled.
+      - dependency-name: "prisma"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@prisma/*"
+        update-types: ["version-update:semver-major"]
       # eslint-config-next brings typescript-eslint, which still refuses TS 7
       # ("does not support TS 7.0", peer typescript >=4.8.4 <6.1.0), so the
       # major fails the lint step. Rises with the next eslint-config-next.
