@@ -177,7 +177,7 @@ export function parseSubmissionEvent(
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { kind: "bad-request", reason: "Тело — не JSON-объект" }
   }
-  const envelope = body as { event?: unknown; data?: unknown }
+  const envelope = body as { event?: unknown; data?: unknown; sentAt?: unknown }
   if (typeof envelope.event !== "string" || envelope.event.length === 0) {
     return { kind: "bad-request", reason: "Нет поля event" }
   }
@@ -202,9 +202,18 @@ export function parseSubmissionEvent(
   if (typeof payload.ts !== "number" || !Number.isFinite(payload.ts)) {
     return { kind: "bad-request", reason: "Нет числового ts" }
   }
-  // Окно двустороннее: метка из будущего иначе дала бы «вечный» пропуск
-  // повторной атаки, просроченная — воспроизведение перехваченного запроса.
-  if (Math.abs(now - payload.ts) > WEBHOOK_MAX_SKEW_MS) {
+  // Verso outbox может повторять доставку часами. data.ts — неизменная
+  // дата заявки; sentAt, если передан, — метка конкретной попытки внутри
+  // подписанного тела. Старые отправители по-прежнему проверяются по data.ts.
+  if (envelope.sentAt !== undefined && (
+    typeof envelope.sentAt !== "number" || !Number.isFinite(envelope.sentAt)
+  )) {
+    return { kind: "bad-request", reason: "Нет числового sentAt" }
+  }
+  const deliveryTs = typeof envelope.sentAt === "number" ? envelope.sentAt : payload.ts
+  // Не ослабляем двустороннее окно: перехваченное тело с просроченным sentAt
+  // или заявка из будущего остаются недопустимыми.
+  if (Math.abs(now - deliveryTs) > WEBHOOK_MAX_SKEW_MS || payload.ts > now + WEBHOOK_MAX_SKEW_MS) {
     return { kind: "stale", reason: "Метка времени вне допустимого окна" }
   }
 

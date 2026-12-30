@@ -36,6 +36,16 @@ const GOOD = {
 }
 
 describe("parseSubmissionEvent", () => {
+  it("принимает старую заявку только с актуальной подписанной меткой доставки", () => {
+    const data = { ...GOOD, ts: NOW - 3_600_000 }
+    const retried = { event: "form.submitted", data, sentAt: NOW }
+    expect(parseSubmissionEvent(retried, "form.submitted", NOW).kind).toBe("lead")
+    expect(parseSubmissionEvent({ ...retried, sentAt: NOW - 400_000 }, null, NOW).kind).toBe("stale")
+    expect(parseSubmissionEvent({ ...retried, sentAt: NOW + 400_000 }, null, NOW).kind).toBe("stale")
+    expect(parseSubmissionEvent({ ...retried, sentAt: null }, null, NOW).kind).toBe("bad-request")
+    expect(parseSubmissionEvent({ ...retried, data: { ...data, ts: NOW + 400_000 } }, null, NOW).kind).toBe("stale")
+  })
+
   it("собирает лид из валидного события", () => {
     const result = parseSubmissionEvent(envelope(GOOD), "form.submitted", NOW)
     expect(result.kind).toBe("lead")
