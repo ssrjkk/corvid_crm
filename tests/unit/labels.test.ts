@@ -114,11 +114,11 @@ describe("formatDate", () => {
   })
 
   it("форматирует дату в ru-локали dd.mm.yyyy", () => {
-    expect(formatDate(new Date("2026-11-06T12:00:00Z"))).toBe("06.11.2026")
+    expect(formatDate(new Date(2026, 10, 6, 12))).toBe("06.11.2026")
   })
 
   it("принимает строку", () => {
-    expect(formatDate("2026-01-15T00:00:00Z")).toBe("15.01.2026")
+    expect(formatDate("2026-01-15T12:00:00")).toBe("15.01.2026")
   })
 })
 
