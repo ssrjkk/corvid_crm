@@ -269,6 +269,21 @@ describe("отказы (§7.7)", () => {
     const res2 = await route.POST(signedRequest(raw))
     expect(res2.status).toBe(400)
     expect(await res2.json()).toEqual({ error: "Invalid JSON" })
+
+    // The signature describes request bytes, not a replacement-character decode.
+    // A signed but non-UTF-8 body must fail JSON validation, never ingestion.
+    const invalidEncoding = Uint8Array.from([0xc3])
+    const sign = createHmac("sha256", SECRET).update(invalidEncoding).digest("hex")
+    const malformed = new Request("http://localhost/api/webhooks/verso", {
+      method: "POST",
+      body: invalidEncoding,
+      headers: { "content-type": "application/json", "x-verso-sign": `${SIGNATURE_PREFIX}${sign}` },
+    })
+    const res3 = await route.POST(malformed)
+    expect(res3.status).toBe(400)
+    expect(await res3.json()).toEqual({ error: "Invalid JSON" })
+    expect(await prisma.lead.count()).toBe(0)
+    expect(calls).toHaveLength(0)
   })
 
   it("чужой event → 200 ignored, verso перестаёт ретраить", async () => {

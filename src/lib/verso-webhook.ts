@@ -56,8 +56,8 @@ export type VerifyResult = { ok: true } | { ok: false; reason: string }
 export async function readCappedBody(
   req: Request,
   maxBytes: number = WEBHOOK_MAX_BODY_BYTES,
-): Promise<string | null> {
-  if (!req.body) return ""
+): Promise<Buffer | null> {
+  if (!req.body) return Buffer.alloc(0)
   const reader = req.body.getReader()
   const chunks: Buffer[] = []
   let received = 0
@@ -70,9 +70,10 @@ export async function readCappedBody(
       await reader.cancel().catch(() => {})
       return null
     }
-    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+    chunks.push(Buffer.from(value))
   }
-  return Buffer.concat(chunks, received).toString("utf8")
+  // Keep request bytes intact until the raw HMAC has been verified.
+  return Buffer.concat(chunks, received)
 }
 
 /**
@@ -83,7 +84,7 @@ export async function readCappedBody(
  * сравнение. Секрет в ответ не попадает ни при каком исходе.
  */
 export function verifySignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   header: string | null,
   secret: string,
 ): VerifyResult {
@@ -93,7 +94,7 @@ export function verifySignature(
   }
   const provided = header.slice(SIGNATURE_PREFIX.length).trim().toLowerCase()
   if (!HEX_RE.test(provided)) return { ok: false, reason: "Подпись — не hex sha256" }
-  const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex")
   const a = Buffer.from(provided, "utf8")
   const b = Buffer.from(expected, "utf8")
   if (a.length !== b.length) return { ok: false, reason: "Длина подписи не совпадает" }
