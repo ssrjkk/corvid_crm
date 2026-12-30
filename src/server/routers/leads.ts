@@ -196,14 +196,13 @@ export const leadsRouter = router({
         const last = restParts.join(" ").slice(0, LIMITS.shortName) || null
 
         if (email) {
-          // Дедуп по e-mail: SQLite без NOCASE и уникального индекса на
-          // Contact.email нет, поэтому сравниваем точное значение и его нижний
-          // регистр. Контакт, заведённый вручную как «Ivan@X.Ru», этим не
-          // ловится — полной нормализации e-mail в проекте нет нигде.
-          const dup = await tx.contact.findFirst({
-            where: { email: { in: [...new Set([email, email.toLowerCase()])] } },
-            select: { id: true },
-          })
+          // SQLite's NOCASE compares ordinary ASCII email addresses
+          // symmetrically, including legacy/manual mixed-case contacts.
+          const [dup] = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id" FROM "Contact"
+            WHERE TRIM("email") = ${email} COLLATE NOCASE
+            LIMIT 1
+          `
           if (dup) {
             throw new TRPCError({
               code: "CONFLICT",

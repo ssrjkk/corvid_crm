@@ -184,6 +184,24 @@ describe("parseSubmissionEvent", () => {
     expect(result.lead.message).toHaveLength(2000)
     // В meta уезжает всё поле, но не длиннее лимита значения кастомного поля CRM.
     expect(JSON.parse(result.lead.meta).fields.name).toHaveLength(LIMITS.customFieldValue)
+    expect(JSON.parse(result.lead.meta).fieldsTruncated).toBe(true)
+  })
+
+  it("marks even a short-field-only truncation and leaves normal forms unmarked", () => {
+    const longName = parseSubmissionEvent(
+      envelope({ ts: NOW, submissionId: "local-long-name", fields: { name: "a".repeat(121) } }),
+      null, NOW,
+    )
+    if (longName.kind !== "lead") throw new Error("expected lead")
+    expect(longName.lead.name).toHaveLength(120)
+    expect(JSON.parse(longName.lead.meta).fieldsTruncated).toBe(true)
+
+    const ordinary = parseSubmissionEvent(
+      envelope({ ts: NOW, submissionId: "local-normal", fields: { name: "Normal", message: "Short" } }),
+      null, NOW,
+    )
+    if (ordinary.kind !== "lead") throw new Error("expected lead")
+    expect(JSON.parse(ordinary.lead.meta).fieldsTruncated).toBeUndefined()
   })
 
   it("пустая форма принимает заявку без полей", () => {

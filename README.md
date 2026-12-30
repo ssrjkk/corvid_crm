@@ -167,7 +167,8 @@ SQLite, Better Auth, Recharts, dnd-kit, Vitest and Playwright.
   body, rejects stale and far-future timestamps, caps the payload, is
   idempotent on `sourceEventId` and fails closed when the secret is unset.
   Submission text is stored and rendered as data, never as HTML or Telegram
-  markup.
+  markup. Values beyond CRM field limits are shortened (message: 2,000 characters;
+  metadata field values: 1,000 characters). Affected lead cards display a truncation notice.
 - Dependency audit runs in CI as two slices — the whole tree and `--omit=dev` —
   next to the schema drift check, `prisma migrate status` against the CI
   database, and failure-only Playwright artifacts (#186). `npm audit` reports

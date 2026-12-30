@@ -256,6 +256,20 @@ describe("leads.convert", () => {
     expect(await prisma.deal.findFirst({ where: { title: "Заявка: Регистр" } })).toBeNull()
   })
 
+  it("rejects a duplicate when the stored contact uses a different case", async () => {
+    const caller = makeCaller("ADMIN")
+    await prisma.contact.create({ data: { firstName: "Existing", email: "MiXeD@Example.Local" } })
+    const lead = await seedIntake({ name: "Repeat", email: "mixed@example.local" })
+    const deals = await prisma.deal.count()
+    const contacts = await prisma.contact.count()
+    await expect(caller.leads.convert({ id: lead.id })).rejects.toMatchObject({ code: "CONFLICT" })
+    expect(await prisma.deal.count()).toBe(deals)
+    expect(await prisma.contact.count()).toBe(contacts)
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({
+      status: "NEW", contactId: null, dealId: null,
+    })
+  })
+
   it("отклонённая заявка не конвертируется", async () => {
     const caller = makeCaller("ADMIN")
     const lead = await seedIntake({ status: "LOST" })

@@ -49,6 +49,7 @@ type LeadMeta = {
   formName?: string | null
   formSlug?: string | null
   fields?: Record<string, string | number | boolean | null>
+  fieldsTruncated?: boolean
 }
 
 function parseMeta(raw: string | null | undefined): LeadMeta {
@@ -340,6 +341,11 @@ function LeadCard({
         </div>
       </CardHeader>
       <CardContent className="pt-0">
+        {meta.fieldsTruncated === true && (
+          <p className="mb-2 text-xs text-muted-foreground">
+            При сохранении часть текста сокращена до лимитов CRM.
+          </p>
+        )}
         {lead.message && (
           <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{lead.message}</p>
         )}

@@ -229,6 +229,7 @@ export function parseSubmissionEvent(
   }
 
   const clean: Record<string, string | number | boolean | null> = {}
+  let fieldsTruncated = false
   for (const key of keys) {
     const trimmed = key.trim()
     if (!trimmed || trimmed.length > 64) {
@@ -239,6 +240,7 @@ export function parseSubmissionEvent(
       return { kind: "bad-request", reason: `Поле ${trimmed} — не скаляр` }
     }
     const text = scalar(value)
+    if (text !== null && text.length > LIMITS.customFieldValue) fieldsTruncated = true
     clean[trimmed] = text === null ? null : text.slice(0, LIMITS.customFieldValue)
   }
 
@@ -255,21 +257,32 @@ export function parseSubmissionEvent(
   const email =
     rawEmail && rawEmail.length <= LIMITS.email && EMAIL_SHAPE.test(rawEmail) ? rawEmail : null
 
+  const bounded = (value: string | null, max: number) => {
+    if (value !== null && value.length > max) fieldsTruncated = true
+    return slice(value, max)
+  }
+  const name = bounded(pick(fields, NAME_KEYS), LIMITS.shortName)
+  const phone = bounded(pick(fields, PHONE_KEYS), LIMITS.phone)
+  const telegram = bounded(pick(fields, TELEGRAM_KEYS), LIMITS.shortName)
+  const message = bounded(pick(fields, MESSAGE_KEYS), LIMITS.text)
+  if (formName.length > 120) fieldsTruncated = true
+
   return {
     kind: "lead",
     lead: {
       sourceEventId: submissionId,
-      name: slice(pick(fields, NAME_KEYS), LIMITS.shortName),
+      name,
       email,
-      phone: slice(pick(fields, PHONE_KEYS), LIMITS.phone),
-      telegram: slice(pick(fields, TELEGRAM_KEYS), LIMITS.shortName),
-      message: slice(pick(fields, MESSAGE_KEYS), LIMITS.text),
+      phone,
+      telegram,
+      message,
       // Схема формы живёт в verso; здесь — всё как принято, плюс контекст формы.
       meta: JSON.stringify({
         formId: formId || null,
         formSlug: formSlug || null,
         formName: formName.slice(0, 120),
         fields: clean,
+        ...(fieldsTruncated ? { fieldsTruncated: true } : {}),
       }),
     },
   }
