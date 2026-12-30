@@ -1641,6 +1641,12 @@ test.describe("Детальные маршруты показывают данн
     await expect(page).toHaveURL(new RegExp(`/projects/${project.id}$`))
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${W3} Внедрение`)
     await expect(shown(page, `${W3} описание этапа`)).toBeVisible()
+    // The edit form supplies the version that it read when opening the sheet.
+    await page.getByRole("button", { name: "Редактировать", exact: true }).click()
+    await page.getByLabel("Описание", { exact: true }).fill(`${W3} обновлённое описание`)
+    await page.getByRole("button", { name: "Сохранить", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Сохранить", exact: true })).toHaveCount(0)
+    await expect(shown(page, `${W3} обновлённое описание`)).toBeVisible()
 
     await page.goto("/invoices")
     await page.locator('a[href^="/invoices/"]').filter({ hasText: invoice.number }).first().click()

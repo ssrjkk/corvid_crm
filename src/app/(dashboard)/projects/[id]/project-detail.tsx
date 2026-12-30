@@ -399,6 +399,7 @@ export default function ProjectDetail({ projectId }: { projectId: string }) {
 
 function ProjectEditForm({ project, onDone }: { project: Project; onDone: () => void }) {
   const utils = trpc.useUtils()
+  const [expectedUpdatedAt] = useState(() => project.updatedAt)
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description ?? "")
   const [status, setStatus] = useState(project.status)
@@ -422,6 +423,7 @@ function ProjectEditForm({ project, onDone }: { project: Project; onDone: () => 
         event.preventDefault()
         update.mutate({
           id: project.id,
+          expectedUpdatedAt,
           name,
           description,
           status: status as Project["status"],

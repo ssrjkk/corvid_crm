@@ -133,18 +133,48 @@ describe("projects.getAll / getById / update (даты)", () => {
   })
 
   it("update парсит строку в дату и умеет очищать через null", async () => {
+    const original = await admin.projects.getById({ id: projectId })
+    expect(original).not.toBeNull()
     const updated = await admin.projects.update({
       id: projectId,
+      expectedUpdatedAt: original!.updatedAt,
       startDate: "2026-01-10",
       deadline: null,
+      description: "Fresh description",
     })
     expect(updated.startDate).toBeInstanceOf(Date)
     expect(updated.deadline).toBeNull()
+    expect(updated.updatedAt.getTime()).toBeGreaterThan(original!.updatedAt.getTime())
+
+    // A different editor submitting a stale full form must not restore the old
+    // deadline/description over the first editor's committed update.
+    await expect(admin.projects.update({
+      id: projectId,
+      expectedUpdatedAt: original!.updatedAt,
+      name: "Stale name",
+      description: "Stale description",
+      deadline: "2026-12-31",
+    })).rejects.toMatchObject({ code: "CONFLICT" })
+    const current = await admin.projects.getById({ id: projectId })
+    expect(current).toMatchObject({
+      name: original!.name,
+      description: "Fresh description",
+      deadline: null,
+      updatedAt: updated.updatedAt,
+    })
+
+    const retried = await admin.projects.update({
+      id: projectId,
+      expectedUpdatedAt: updated.updatedAt,
+      name: "Fresh retry",
+    })
+    expect(retried.name).toBe("Fresh retry")
+    expect(retried.description).toBe("Fresh description")
   })
 
   it("VIEWER не может менять проект", async () => {
     await expect(
-      viewer.projects.update({ id: projectId, status: "COMPLETED" })
+      viewer.projects.update({ id: projectId, expectedUpdatedAt: new Date(), status: "COMPLETED" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" })
   })
 })
