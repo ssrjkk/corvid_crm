@@ -46,11 +46,42 @@ export function saveCsvText(filename: string, content: string) {
   URL.revokeObjectURL(url)
 }
 
-/**
- * Разбирает текст CSV (разделитель `;`, поддержка кавычек) в строки ячеек.
- * Чистая функция — используется импортом и unit-тестами.
- */
+/** Read only the first nonblank logical record. Punctuation in quoted labels is data. */
+function headerDelimiter(text: string): ";" | "," | undefined {
+  let quoted = false
+  let hasValue = false
+  let commas = 0
+  let semicolons = 0
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (char === '"') {
+      if (quoted && text[i + 1] === '"') {
+        hasValue = true
+        i++
+      } else {
+        quoted = !quoted
+      }
+    } else if (!quoted && char === "\n") {
+      if (hasValue) break
+      commas = 0
+      semicolons = 0
+    } else if (!quoted && char === ",") {
+      commas++
+    } else if (!quoted && char === ";") {
+      semicolons++
+    } else if (!hasValue && char.trim() !== "") {
+      hasValue = true
+    }
+  }
+  if (!commas && !semicolons) return undefined // A single-column header.
+  return semicolons >= commas ? ";" : "," // Prefer our export dialect on a tie.
+}
+
+/** Parse semicolon or comma CSV without treating both as separators in the same file. */
 export function parseCsvLines(text: string): string[][] {
+  text = text.replace(/^\uFEFF/, "")
+  const delimiter = headerDelimiter(text)
   const rows: string[][] = []
   let row: string[] = []
   let cell = ""
@@ -81,7 +112,7 @@ export function parseCsvLines(text: string): string[][] {
       }
     } else if (char === '"') {
       inQuotes = true
-    } else if (char === ";" || char === ",") {
+    } else if (char === delimiter) {
       pushCell()
     } else if (char === "\n") {
       pushRow()

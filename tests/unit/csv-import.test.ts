@@ -5,7 +5,7 @@ describe("importCsvRows (логика импорта из ImportCsvButton)", () 
   it("пропускает заголовок, считает импортированные и неудачные строки", async () => {
     const seen: string[][] = []
     const res = await importCsvRows(
-      "Имя;Email\nИван;ivan@x.ru\nМария;m@x.ru\nПётр;p@x.ru",
+      "Имя;Email;Phone;Website\nExample, Inc.;team@example.test;;\nМария;m@x.ru;;\nПётр;p@x.ru;;",
       async (cells) => {
         if (cells[0] === "Пётр") throw new Error("дубликат")
         seen.push(cells)
@@ -13,8 +13,8 @@ describe("importCsvRows (логика импорта из ImportCsvButton)", () 
     )
     expect(res).toEqual({ imported: 2, failed: 1 })
     expect(seen).toEqual([
-      ["Иван", "ivan@x.ru"],
-      ["Мария", "m@x.ru"],
+      ["Example, Inc.", "team@example.test", "", ""],
+      ["Мария", "m@x.ru", "", ""],
     ])
   })
 
