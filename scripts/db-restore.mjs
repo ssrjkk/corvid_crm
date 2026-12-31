@@ -85,11 +85,15 @@ function assertTargetFree(target) {
   }
 }
 
-export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACKUP_DIR, force = false, key = null }) {
-  if (!existsSync(backup)) throw new RestoreError(`Копия не найдена: ${backup}`)
-  const existing = existsSync(target)
+function assertDifferentFiles(backup, target, existing) {
   const sameFile = existing && statSync(backup).dev === statSync(target).dev && statSync(backup).ino === statSync(target).ino
   if (resolve(backup) === resolve(target) || sameFile) throw new RestoreError("Копия и цель — один и тот же файл")
+}
+
+export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACKUP_DIR, force = false, key = null }) {
+  if (!existsSync(backup)) throw new RestoreError(`Копия не найдена: ${backup}`)
+  const previouslyExisted = existsSync(target)
+  assertDifferentFiles(backup, target, previouslyExisted)
   // Самостоятельность проверяется у ИСХОДНОГО пути: после расшифровки во временный
   // каталог чужие wal/shm рядом с копией перестали бы быть видны.
   assertSelfContained(backup)
@@ -108,10 +112,15 @@ export async function restoreBackup({ backup, target = DB_PATH, backupDir = BACK
     if (encrypted) await decryptFile(backup, input, key)
     else copyFileSync(backup, input, constants.COPYFILE_EXCL)
     const snapshot = readSnapshot(input)
-    if (existing && !force) throw new RestoreError(`${target} уже существует — для перезаписи нужен --force`)
+    if (previouslyExisted && !force) throw new RestoreError(`${target} уже существует — для перезаписи нужен --force`)
 
     const lease = acquireDatabaseLease(target, true)
     leaseHeld.push(lease)
+    // Decryption may have yielded while the application initialized a missing
+    // target. Decide replacement consent and safety backup under the lease.
+    const existing = existsSync(target)
+    assertDifferentFiles(backup, target, existing)
+    if (existing && !force) throw new RestoreError(`${target} уже существует — для перезаписи нужен --force`)
     if (existing) assertTargetFree(target)
     const staging = join(stagingDir, "snapshot.db")
     copyFileSync(input, staging, constants.COPYFILE_EXCL)

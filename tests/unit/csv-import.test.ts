@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { importCsvRows, EmptyCsvError } from "@/lib/csv"
+import { buildCsv, companyCsvInput, contactCsvInput, importCsvRows, CsvInputError, EmptyCsvError } from "@/lib/csv"
 
 describe("importCsvRows (логика импорта из ImportCsvButton)", () => {
   it("пропускает заголовок, считает импортированные и неудачные строки", async () => {
     const seen: string[][] = []
     const res = await importCsvRows(
-      "Имя;Email\nИван;ivan@x.ru\nМария;m@x.ru\nПётр;p@x.ru",
+      "Имя;Email;Phone;Website\nExample, Inc.;team@example.test;;\nМария;m@x.ru;;\nПётр;p@x.ru;;",
       async (cells) => {
         if (cells[0] === "Пётр") throw new Error("дубликат")
         seen.push(cells)
@@ -13,9 +13,40 @@ describe("importCsvRows (логика импорта из ImportCsvButton)", () 
     )
     expect(res).toEqual({ imported: 2, failed: 1 })
     expect(seen).toEqual([
-      ["Иван", "ivan@x.ru"],
-      ["Мария", "m@x.ru"],
+      ["Example, Inc.", "team@example.test", "", ""],
+      ["Мария", "m@x.ru", "", ""],
     ])
+    // Keep the header for entity-specific writable fields; extra spreadsheet
+    // columns must not become an address/position just because they are fifth.
+    for (const [header, cells, map, expected, expectedExtra] of [
+      [
+        ["Название", "Email", "Телефон", "Сайт", "Адрес"],
+        ["Acme", "a@example.test", "555", "https://example.test", "Suite 3, Oak Road"],
+        companyCsvInput, { name: "Acme", email: "a@example.test", phone: "555", website: "https://example.test" },
+        { address: "Suite 3, Oak Road" },
+      ],
+      [
+        ["Имя", "Фамилия", "Email", "Телефон", "Должность"],
+        ["Mira", "June", "m@example.test", "555", "Shift lead"],
+        contactCsvInput, { firstName: "Mira", lastName: "June", email: "m@example.test", phone: "555" },
+        { position: "Shift lead" },
+      ],
+    ] as const) {
+      for (const [labels, values, fields] of [
+        [header, cells, { ...expected, ...expectedExtra }],
+        [header.slice(0, 4), cells.slice(0, 4), expected],
+        [[...header.slice(0, 4), "Other"], cells, expected],
+        [[...header.slice(0, 4), "Other", header[4]], [...cells, "unrelated"], expected],
+        [header, [...cells.slice(0, 4), ""], expected],
+      ] as const) {
+        const inputs: unknown[] = [];
+        const result = await importCsvRows(buildCsv([[...labels], [...values]]), async (row, columns) => {
+          inputs.push(map(row, columns))
+        })
+        expect(result).toEqual({ imported: 1, failed: 0 })
+        expect(inputs).toEqual([fields])
+      }
+    }
   })
 
   it("ошибка отдельной строки не прерывает импорт остальных", async () => {
@@ -28,10 +59,19 @@ describe("importCsvRows (логика импорта из ImportCsvButton)", () 
     expect(res).toEqual({ imported: 0, failed: 3 })
   })
 
-  it("файл только с заголовком — EmptyCsvError с понятным текстом", async () => {
+  it("отклоняет пустой или незаконченный файл с понятным сообщением", async () => {
     await expect(importCsvRows("Имя;Email", async () => {})).rejects.toBeInstanceOf(
       EmptyCsvError
     )
     await expect(importCsvRows("", async () => {})).rejects.toThrow(/нет строк/)
+
+    const seen: string[][] = []
+    const collect = async (cells: string[]) => { seen.push(cells) }
+    await expect(importCsvRows('Name;Email\nFirst;one@example.test\n"Lost\nSecond;two@example.test', collect))
+      .rejects.toBeInstanceOf(CsvInputError)
+    expect(seen).toEqual([])
+    await expect(importCsvRows('Name;Email\n"Line one\nLine two";two@example.test', collect))
+      .resolves.toEqual({ imported: 1, failed: 0 })
+    expect(seen).toEqual([["Line one\nLine two", "two@example.test"]])
   })
 })

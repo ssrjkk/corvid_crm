@@ -14,7 +14,7 @@ import { FilterSheet } from "@/components/filter-sheet"
 import { Plus, Mail, Phone, Download, Trash2 } from "lucide-react"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { toast } from "sonner"
-import { saveCsvText } from "@/lib/csv"
+import { contactCsvInput, saveCsvText } from "@/lib/csv"
 import { localDayBounds } from "@/lib/labels"
 import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT, PICKER_INPUT } from "@/lib/list-limits"
 import { ListPagination } from "@/components/list-pagination"
@@ -138,14 +138,7 @@ export default function ContactsPage() {
           </Button>
           <ImportCsvButton
             label="Импорт CSV"
-            importRow={async (cells) =>
-              createContact.mutateAsync({
-                firstName: cells[0]?.trim() || "",
-                lastName: cells[1]?.trim() || undefined,
-                email: cells[2]?.trim() || undefined,
-                phone: cells[3]?.trim() || undefined,
-              })
-            }
+            importRow={(cells, header) => createContact.mutateAsync(contactCsvInput(cells, header))}
             onDone={() => utils.contacts.getAll.invalidate()}
           />
           <FilterSheet activeCount={activeFilterCount} onReset={resetFilters}>

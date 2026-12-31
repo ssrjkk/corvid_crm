@@ -104,7 +104,9 @@ async function handle(req: Request): Promise<Response> {
 
   let body: unknown
   try {
-    body = JSON.parse(raw)
+    // Strict decoding prevents a malformed byte sequence from being silently
+    // replaced after authentication. Retain BOM behavior of the prior parser.
+    body = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw))
   } catch {
     return json(400, { error: "Invalid JSON" })
   }

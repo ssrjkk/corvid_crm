@@ -243,6 +243,19 @@ describe("отказы (§7.7)", () => {
     expect(await prisma.lead.count()).toBe(0)
   })
 
+  it("повторная доставка старой заявки с новой подписью остаётся идемпотентной", async () => {
+    const event = payload({ submissionId: "sub-retried", ts: Date.now() - 3_600_000 })
+    const body = { ...event, sentAt: Date.now() }
+    const res = await post(body)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ status: "created" })
+    const retry = await post({ ...body, sentAt: Date.now() })
+    expect(retry.status).toBe(200)
+    expect(await retry.json()).toMatchObject({ status: "duplicate" })
+    expect(await prisma.lead.count()).toBe(1)
+    expect(calls).toHaveLength(1)
+  })
+
   it("ts из будущего → 401", async () => {
     const res = await post(payload({ submissionId: "sub-future", ts: Date.now() + 400_000 }))
     expect(res.status).toBe(401)
@@ -256,6 +269,21 @@ describe("отказы (§7.7)", () => {
     const res2 = await route.POST(signedRequest(raw))
     expect(res2.status).toBe(400)
     expect(await res2.json()).toEqual({ error: "Invalid JSON" })
+
+    // The signature describes request bytes, not a replacement-character decode.
+    // A signed but non-UTF-8 body must fail JSON validation, never ingestion.
+    const invalidEncoding = Uint8Array.from([0xc3])
+    const sign = createHmac("sha256", SECRET).update(invalidEncoding).digest("hex")
+    const malformed = new Request("http://localhost/api/webhooks/verso", {
+      method: "POST",
+      body: invalidEncoding,
+      headers: { "content-type": "application/json", "x-verso-sign": `${SIGNATURE_PREFIX}${sign}` },
+    })
+    const res3 = await route.POST(malformed)
+    expect(res3.status).toBe(400)
+    expect(await res3.json()).toEqual({ error: "Invalid JSON" })
+    expect(await prisma.lead.count()).toBe(0)
+    expect(calls).toHaveLength(0)
   })
 
   it("чужой event → 200 ignored, verso перестаёт ретраить", async () => {

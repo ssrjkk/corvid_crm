@@ -46,11 +46,42 @@ export function saveCsvText(filename: string, content: string) {
   URL.revokeObjectURL(url)
 }
 
-/**
- * Разбирает текст CSV (разделитель `;`, поддержка кавычек) в строки ячеек.
- * Чистая функция — используется импортом и unit-тестами.
- */
+/** Read only the first nonblank logical record. Punctuation in quoted labels is data. */
+function headerDelimiter(text: string): ";" | "," | undefined {
+  let quoted = false
+  let hasValue = false
+  let commas = 0
+  let semicolons = 0
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (char === '"') {
+      if (quoted && text[i + 1] === '"') {
+        hasValue = true
+        i++
+      } else {
+        quoted = !quoted
+      }
+    } else if (!quoted && char === "\n") {
+      if (hasValue) break
+      commas = 0
+      semicolons = 0
+    } else if (!quoted && char === ",") {
+      commas++
+    } else if (!quoted && char === ";") {
+      semicolons++
+    } else if (!hasValue && char.trim() !== "") {
+      hasValue = true
+    }
+  }
+  if (!commas && !semicolons) return undefined // A single-column header.
+  return semicolons >= commas ? ";" : "," // Prefer our export dialect on a tie.
+}
+
+/** Parse semicolon or comma CSV without treating both as separators in the same file. */
 export function parseCsvLines(text: string): string[][] {
+  text = text.replace(/^\uFEFF/, "")
+  const delimiter = headerDelimiter(text)
   const rows: string[][] = []
   let row: string[] = []
   let cell = ""
@@ -81,7 +112,7 @@ export function parseCsvLines(text: string): string[][] {
       }
     } else if (char === '"') {
       inQuotes = true
-    } else if (char === ";" || char === ",") {
+    } else if (char === delimiter) {
       pushCell()
     } else if (char === "\n") {
       pushRow()
@@ -89,12 +120,39 @@ export function parseCsvLines(text: string): string[][] {
       cell += char
     }
   }
+  // An unclosed quote makes every subsequent newline ambiguous. Fail before any row is imported.
+  if (inQuotes) throw new CsvInputError("В CSV не закрыты кавычки. Проверьте файл и повторите импорт.")
   if (cell !== "" || row.length > 0) pushRow()
   return rows
 }
 
+/** File-level problems can be shown directly without exposing cell contents. */
+export class CsvInputError extends Error {}
+
+// Four leading cells keep the legacy positional import contract. Interpret the
+// fifth cell only when the header identifies that entity's writable export field.
+export function companyCsvInput(cells: string[], header: readonly string[]) {
+  return {
+    name: cells[0]?.trim() || "",
+    email: cells[1]?.trim() || undefined,
+    phone: cells[2]?.trim() || undefined,
+    website: cells[3]?.trim() || undefined,
+    ...(header[4]?.trim() === "Адрес" && cells[4]?.trim() ? { address: cells[4].trim() } : {}),
+  }
+}
+
+export function contactCsvInput(cells: string[], header: readonly string[]) {
+  return {
+    firstName: cells[0]?.trim() || "",
+    lastName: cells[1]?.trim() || undefined,
+    email: cells[2]?.trim() || undefined,
+    phone: cells[3]?.trim() || undefined,
+    ...(header[4]?.trim() === "Должность" && cells[4]?.trim() ? { position: cells[4].trim() } : {}),
+  }
+}
+
 /** CSV-файл без строк с данными (только заголовок или пустой). */
-export class EmptyCsvError extends Error {}
+export class EmptyCsvError extends CsvInputError {}
 
 /**
  * Импортирует строки данных CSV (первая строка = заголовок) через колбэк.
@@ -103,7 +161,7 @@ export class EmptyCsvError extends Error {}
  */
 export async function importCsvRows(
   text: string,
-  importRow: (cells: string[]) => Promise<unknown>,
+  importRow: (cells: string[], header: readonly string[]) => Promise<unknown>,
 ): Promise<{ imported: number; failed: number }> {
   const rows = parseCsvLines(text)
   if (rows.length < 2) {
@@ -115,7 +173,7 @@ export async function importCsvRows(
   let failed = 0
   for (const cells of rows.slice(1)) {
     try {
-      await importRow(cells)
+      await importRow(cells, rows[0])
       imported++
     } catch {
       failed++
