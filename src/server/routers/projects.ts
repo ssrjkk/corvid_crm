@@ -167,6 +167,7 @@ export const projectsRouter = router({
     .input(
       z.object({
         id: z.string(),
+        expectedUpdatedAt: z.date(),
         name: requiredText("название проекта").optional(),
         description: optionalText(),
         status: z.nativeEnum(ProjectStatus).optional(),
@@ -175,14 +176,29 @@ export const projectsRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const { id, startDate, deadline, ...rest } = input
-      return prisma.project.update({
-        where: { id },
-        data: {
-          ...rest,
-          startDate: startDate ? new Date(startDate) : startDate === null ? null : undefined,
-          deadline: deadline ? new Date(deadline) : deadline === null ? null : undefined,
-        },
+      const { id, expectedUpdatedAt, startDate, deadline, ...rest } = input
+      return prisma.$transaction(async (tx) => {
+        const current = await tx.project.findUnique({ where: { id }, select: { updatedAt: true } })
+        if (!current) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Проект не найден — обновите страницу" })
+        }
+        const changed = "Проект уже изменён. Откройте его заново и повторите правку."
+        if (current.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+          throw new TRPCError({ code: "CONFLICT", message: changed })
+        }
+        const updated = await tx.project.updateMany({
+          where: { id, updatedAt: expectedUpdatedAt },
+          data: {
+            ...rest,
+            startDate: startDate ? new Date(startDate) : startDate === null ? null : undefined,
+            deadline: deadline ? new Date(deadline) : deadline === null ? null : undefined,
+            updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
+          },
+        })
+        if (updated.count !== 1) {
+          throw new TRPCError({ code: "CONFLICT", message: changed })
+        }
+        return tx.project.findUniqueOrThrow({ where: { id } })
       })
     }),
 

@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { RecordCardTitle } from "@/components/record-card-title"
+import { LeadFormFields } from "@/components/lead-form-fields"
 import { ListPagination } from "@/components/list-pagination"
 import { LIST_PAGE_DEFAULT } from "@/lib/list-limits"
 import { StatusBadge } from "@/components/status-badge"
@@ -38,17 +39,11 @@ type Lead = RouterOutputs["leads"]["getAll"]["items"][number]
  * parseSubmissionEvent (src/lib/verso-webhook.ts) — здесь он только читается.
  */
 
-/** Ключи формы нормализуются так же, как при приёме (normKey из verso-webhook). */
-function normKey(key: string) {
-  return key.trim().toLowerCase().replace(/[\s._-]+/g, "")
-}
-
-const MAPPED_KEYS = new Set(["name", "имя", "contactname", "fio", "фио", "yourname", "email", "emailaddress", "mail", "почта", "phone", "phonenumber", "tel", "телефон", "mobile", "номер", "telegram", "telegramusername", "tg", "телеграм", "message", "сообщение", "comment", "комментарий", "text", "question", "вопрос", "desiredresult"])
-
 type LeadMeta = {
   formName?: string | null
   formSlug?: string | null
   fields?: Record<string, string | number | boolean | null>
+  fieldsTruncated?: boolean
 }
 
 function parseMeta(raw: string | null | undefined): LeadMeta {
@@ -273,11 +268,6 @@ function LeadCard({
 }) {
   const meta = parseMeta(lead.meta)
   const title = lead.name ?? meta.formName ?? "Заявка без имени"
-  const fields = meta.fields ?? {}
-  const extra = Object.entries(fields)
-    .filter(([key]) => !MAPPED_KEYS.has(normKey(key)))
-    .slice(0, 12)
-
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -340,6 +330,11 @@ function LeadCard({
         </div>
       </CardHeader>
       <CardContent className="pt-0">
+        {meta.fieldsTruncated === true && (
+          <p className="mb-2 text-xs text-muted-foreground">
+            При сохранении часть текста сокращена до лимитов CRM.
+          </p>
+        )}
         {lead.message && (
           <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{lead.message}</p>
         )}
@@ -400,15 +395,7 @@ function LeadCard({
             )}
             {meta.formSlug && <span className="font-mono">форма: /{meta.formSlug}</span>}
           </div>
-          {extra.length > 0 && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
-              {extra.map(([key, value]) => (
-                <span key={key} className="[overflow-wrap:anywhere]">
-                  {key}: {typeof value === "string" ? value : String(value ?? "")}
-                </span>
-              ))}
-            </div>
-          )}
+          <LeadFormFields fields={meta.fields} />
         </div>
       </CardContent>
     </Card>

@@ -107,6 +107,7 @@ describe("projects", () => {
     const project = await admin.projects.create({ name: "Проект 2", dealId: deal2.id })
     const updated = await admin.projects.update({
       id: project.id,
+      expectedUpdatedAt: project.updatedAt,
       status: "IN_PROGRESS",
     })
     expect(updated.status).toBe("IN_PROGRESS")

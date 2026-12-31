@@ -14,7 +14,7 @@ import { Plus, Building2, Mail, Phone, Download, Trash2 } from "lucide-react"
 import { ConfirmDelete } from "@/components/confirm-delete"
 import { toast } from "sonner"
 import { usePermissions } from "@/lib/use-permissions"
-import { saveCsvText } from "@/lib/csv"
+import { companyCsvInput, saveCsvText } from "@/lib/csv"
 import { localDayBounds } from "@/lib/labels"
 import { EXPORT_ROW_MAX, LIST_PAGE_DEFAULT } from "@/lib/list-limits"
 import { ListPagination } from "@/components/list-pagination"
@@ -131,14 +131,7 @@ export default function CompaniesPage() {
           </Button>
           <ImportCsvButton
             label="Импорт CSV"
-            importRow={async (cells) =>
-              createCompany.mutateAsync({
-                name: cells[0]?.trim() || "",
-                email: cells[1]?.trim() || undefined,
-                phone: cells[2]?.trim() || undefined,
-                website: cells[3]?.trim() || undefined,
-              })
-            }
+            importRow={(cells, header) => createCompany.mutateAsync(companyCsvInput(cells, header))}
             onDone={() => utils.companies.getAll.invalidate()}
           />
           <FilterSheet activeCount={activeFilterCount} onReset={resetFilters}>

@@ -56,8 +56,8 @@ export type VerifyResult = { ok: true } | { ok: false; reason: string }
 export async function readCappedBody(
   req: Request,
   maxBytes: number = WEBHOOK_MAX_BODY_BYTES,
-): Promise<string | null> {
-  if (!req.body) return ""
+): Promise<Buffer | null> {
+  if (!req.body) return Buffer.alloc(0)
   const reader = req.body.getReader()
   const chunks: Buffer[] = []
   let received = 0
@@ -70,9 +70,10 @@ export async function readCappedBody(
       await reader.cancel().catch(() => {})
       return null
     }
-    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+    chunks.push(Buffer.from(value))
   }
-  return Buffer.concat(chunks, received).toString("utf8")
+  // Keep request bytes intact until the raw HMAC has been verified.
+  return Buffer.concat(chunks, received)
 }
 
 /**
@@ -83,7 +84,7 @@ export async function readCappedBody(
  * сравнение. Секрет в ответ не попадает ни при каком исходе.
  */
 export function verifySignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   header: string | null,
   secret: string,
 ): VerifyResult {
@@ -93,7 +94,7 @@ export function verifySignature(
   }
   const provided = header.slice(SIGNATURE_PREFIX.length).trim().toLowerCase()
   if (!HEX_RE.test(provided)) return { ok: false, reason: "Подпись — не hex sha256" }
-  const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex")
   const a = Buffer.from(provided, "utf8")
   const b = Buffer.from(expected, "utf8")
   if (a.length !== b.length) return { ok: false, reason: "Длина подписи не совпадает" }
@@ -177,7 +178,7 @@ export function parseSubmissionEvent(
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { kind: "bad-request", reason: "Тело — не JSON-объект" }
   }
-  const envelope = body as { event?: unknown; data?: unknown }
+  const envelope = body as { event?: unknown; data?: unknown; sentAt?: unknown }
   if (typeof envelope.event !== "string" || envelope.event.length === 0) {
     return { kind: "bad-request", reason: "Нет поля event" }
   }
@@ -202,9 +203,18 @@ export function parseSubmissionEvent(
   if (typeof payload.ts !== "number" || !Number.isFinite(payload.ts)) {
     return { kind: "bad-request", reason: "Нет числового ts" }
   }
-  // Окно двустороннее: метка из будущего иначе дала бы «вечный» пропуск
-  // повторной атаки, просроченная — воспроизведение перехваченного запроса.
-  if (Math.abs(now - payload.ts) > WEBHOOK_MAX_SKEW_MS) {
+  // Verso outbox может повторять доставку часами. data.ts — неизменная
+  // дата заявки; sentAt, если передан, — метка конкретной попытки внутри
+  // подписанного тела. Старые отправители по-прежнему проверяются по data.ts.
+  if (envelope.sentAt !== undefined && (
+    typeof envelope.sentAt !== "number" || !Number.isFinite(envelope.sentAt)
+  )) {
+    return { kind: "bad-request", reason: "Нет числового sentAt" }
+  }
+  const deliveryTs = typeof envelope.sentAt === "number" ? envelope.sentAt : payload.ts
+  // Не ослабляем двустороннее окно: перехваченное тело с просроченным sentAt
+  // или заявка из будущего остаются недопустимыми.
+  if (Math.abs(now - deliveryTs) > WEBHOOK_MAX_SKEW_MS || payload.ts > now + WEBHOOK_MAX_SKEW_MS) {
     return { kind: "stale", reason: "Метка времени вне допустимого окна" }
   }
 
@@ -219,6 +229,7 @@ export function parseSubmissionEvent(
   }
 
   const clean: Record<string, string | number | boolean | null> = {}
+  let fieldsTruncated = false
   for (const key of keys) {
     const trimmed = key.trim()
     if (!trimmed || trimmed.length > 64) {
@@ -229,6 +240,7 @@ export function parseSubmissionEvent(
       return { kind: "bad-request", reason: `Поле ${trimmed} — не скаляр` }
     }
     const text = scalar(value)
+    if (text !== null && text.length > LIMITS.customFieldValue) fieldsTruncated = true
     clean[trimmed] = text === null ? null : text.slice(0, LIMITS.customFieldValue)
   }
 
@@ -245,21 +257,32 @@ export function parseSubmissionEvent(
   const email =
     rawEmail && rawEmail.length <= LIMITS.email && EMAIL_SHAPE.test(rawEmail) ? rawEmail : null
 
+  const bounded = (value: string | null, max: number) => {
+    if (value !== null && value.length > max) fieldsTruncated = true
+    return slice(value, max)
+  }
+  const name = bounded(pick(fields, NAME_KEYS), LIMITS.shortName)
+  const phone = bounded(pick(fields, PHONE_KEYS), LIMITS.phone)
+  const telegram = bounded(pick(fields, TELEGRAM_KEYS), LIMITS.shortName)
+  const message = bounded(pick(fields, MESSAGE_KEYS), LIMITS.text)
+  if (formName.length > 120) fieldsTruncated = true
+
   return {
     kind: "lead",
     lead: {
       sourceEventId: submissionId,
-      name: slice(pick(fields, NAME_KEYS), LIMITS.shortName),
+      name,
       email,
-      phone: slice(pick(fields, PHONE_KEYS), LIMITS.phone),
-      telegram: slice(pick(fields, TELEGRAM_KEYS), LIMITS.shortName),
-      message: slice(pick(fields, MESSAGE_KEYS), LIMITS.text),
+      phone,
+      telegram,
+      message,
       // Схема формы живёт в verso; здесь — всё как принято, плюс контекст формы.
       meta: JSON.stringify({
         formId: formId || null,
         formSlug: formSlug || null,
         formName: formName.slice(0, 120),
         fields: clean,
+        ...(fieldsTruncated ? { fieldsTruncated: true } : {}),
       }),
     },
   }

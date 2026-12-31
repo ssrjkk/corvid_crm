@@ -3,6 +3,7 @@ import { parseCsvLines } from "@/lib/csv"
 
 describe("parseCsvLines", () => {
   it("разбирает простые строки с ;", () => {
+    expect(parseCsvLines("Name\nExample, Inc.; East")).toEqual([["Name"], ["Example, Inc.; East"]])
     expect(parseCsvLines("Имя;Email\nИван;ivan@x.ru")).toEqual([
       ["Имя", "Email"],
       ["Иван", "ivan@x.ru"],
@@ -21,6 +22,11 @@ describe("parseCsvLines", () => {
   })
 
   it("принимает запятую как разделитель", () => {
+    const input = '\uFEFF\r\n"Name; alias; ""short""\nlabel",Email\r\nExample; Inc.,team@example.test'
+    expect(parseCsvLines(input)).toEqual([
+      ['Name; alias; "short"\nlabel', "Email"],
+      ["Example; Inc.", "team@example.test"],
+    ])
     expect(parseCsvLines("a,b\nc,d")).toEqual([
       ["a", "b"],
       ["c", "d"],

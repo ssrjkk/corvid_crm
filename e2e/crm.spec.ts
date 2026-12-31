@@ -785,11 +785,55 @@ const DEMO_LEAD = "Ирина Соколова"
 
 test.describe("Заявки из verso на /leads (регресс #179)", () => {
   test("демо-лид виден, статус меняется с экрана и возвращается", async ({ page, request }) => {
+    // Enrich only the browser's existing local fixture; the DB lead remains
+    // untouched, and the status mutation below still hits the real test DB.
+    await page.route("**/api/trpc/**", async (route) => {
+      const names = new URL(route.request().url()).pathname.split("/api/trpc/")[1]?.split(",") ?? []
+      const index = names.indexOf("leads.getAll")
+      if (index < 0) return route.fallback()
+      const response = await route.fetch()
+      const body = await response.json()
+      const data = unwrap(Array.isArray(body) ? body[index] : body) as {
+        items: { name: string | null; meta: string | null }[]
+      }
+      const row = data.items.find((item) => item.name === DEMO_LEAD)
+      if (row) {
+        const meta = JSON.parse(row.meta ?? "{}")
+        row.meta = JSON.stringify({
+          ...meta,
+          fields: {
+            name: DEMO_LEAD,
+            message: "Primary description",
+            question: "Separate follow-up question",
+            email: "Call me instead",
+            ...Object.fromEntries(Array.from({ length: 14 }, (_, i) => [
+              `custom_${i + 1}`, `answer_${i + 1}`,
+            ])),
+          },
+        })
+      }
+      await route.fulfill({ response, json: body })
+    })
     await page.goto("/leads")
     const card = page.locator('[data-slot="card"]').filter({ hasText: DEMO_LEAD }).first()
     await expect(card, "демо-лид из seed-demo не отрисован").toBeVisible()
     // Конверт формы verso (formName из meta) печатается под заголовком.
     await expect(card.getByText("Форма: Заявка на услугу")).toBeVisible()
+    // Aliases may not have been mapped into the summary columns; all original
+    // form fields (including the 13th and 14th custom values) must be accessible.
+    const formFields = card.locator("details").filter({ hasText: "Все поля формы (18)" })
+    const summary = formFields.locator("summary")
+    await expect(summary).toBeVisible()
+    await expect(formFields.getByText("Separate follow-up question")).not.toBeVisible()
+    await summary.focus()
+    await summary.press("Enter")
+    await expect(formFields.getByText("Separate follow-up question")).toBeVisible()
+    await expect(formFields.getByText("Call me instead")).toBeVisible()
+    await expect(formFields.getByText("answer_13")).toBeVisible()
+    await expect(formFields.getByText("answer_14")).toBeVisible()
+    await summary.press("Enter")
+    await expect(formFields.getByText("answer_14")).not.toBeVisible()
+    await page.unroute("**/api/trpc/**")
     // Дата доставки: список заявок без «когда» непригоден для триажа, а поля
     // createdAt в Lead хватает — значит экран обязан его показывать.
     await expect(card.getByText(/\d{2} \S+ \d{4} \d{2}:\d{2}/)).toBeVisible()
@@ -1597,6 +1641,12 @@ test.describe("Детальные маршруты показывают данн
     await expect(page).toHaveURL(new RegExp(`/projects/${project.id}$`))
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${W3} Внедрение`)
     await expect(shown(page, `${W3} описание этапа`)).toBeVisible()
+    // The edit form supplies the version that it read when opening the sheet.
+    await page.getByRole("button", { name: "Редактировать", exact: true }).click()
+    await page.getByLabel("Описание", { exact: true }).fill(`${W3} обновлённое описание`)
+    await page.getByRole("button", { name: "Сохранить", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Сохранить", exact: true })).toHaveCount(0)
+    await expect(shown(page, `${W3} обновлённое описание`)).toBeVisible()
 
     await page.goto("/invoices")
     await page.locator('a[href^="/invoices/"]').filter({ hasText: invoice.number }).first().click()
