@@ -129,6 +129,28 @@ export function parseCsvLines(text: string): string[][] {
 /** File-level problems can be shown directly without exposing cell contents. */
 export class CsvInputError extends Error {}
 
+// Four leading cells keep the legacy positional import contract. Interpret the
+// fifth cell only when the header identifies that entity's writable export field.
+export function companyCsvInput(cells: string[], header: readonly string[]) {
+  return {
+    name: cells[0]?.trim() || "",
+    email: cells[1]?.trim() || undefined,
+    phone: cells[2]?.trim() || undefined,
+    website: cells[3]?.trim() || undefined,
+    ...(header[4]?.trim() === "Адрес" && cells[4]?.trim() ? { address: cells[4].trim() } : {}),
+  }
+}
+
+export function contactCsvInput(cells: string[], header: readonly string[]) {
+  return {
+    firstName: cells[0]?.trim() || "",
+    lastName: cells[1]?.trim() || undefined,
+    email: cells[2]?.trim() || undefined,
+    phone: cells[3]?.trim() || undefined,
+    ...(header[4]?.trim() === "Должность" && cells[4]?.trim() ? { position: cells[4].trim() } : {}),
+  }
+}
+
 /** CSV-файл без строк с данными (только заголовок или пустой). */
 export class EmptyCsvError extends CsvInputError {}
 
@@ -139,7 +161,7 @@ export class EmptyCsvError extends CsvInputError {}
  */
 export async function importCsvRows(
   text: string,
-  importRow: (cells: string[]) => Promise<unknown>,
+  importRow: (cells: string[], header: readonly string[]) => Promise<unknown>,
 ): Promise<{ imported: number; failed: number }> {
   const rows = parseCsvLines(text)
   if (rows.length < 2) {
@@ -151,7 +173,7 @@ export async function importCsvRows(
   let failed = 0
   for (const cells of rows.slice(1)) {
     try {
-      await importRow(cells)
+      await importRow(cells, rows[0])
       imported++
     } catch {
       failed++

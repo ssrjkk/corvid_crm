@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { importCsvRows, CsvInputError, EmptyCsvError } from "@/lib/csv"
+import { buildCsv, companyCsvInput, contactCsvInput, importCsvRows, CsvInputError, EmptyCsvError } from "@/lib/csv"
 
 describe("importCsvRows (логика импорта из ImportCsvButton)", () => {
   it("пропускает заголовок, считает импортированные и неудачные строки", async () => {
@@ -16,6 +16,37 @@ describe("importCsvRows (логика импорта из ImportCsvButton)", () 
       ["Example, Inc.", "team@example.test", "", ""],
       ["Мария", "m@x.ru", "", ""],
     ])
+    // Keep the header for entity-specific writable fields; extra spreadsheet
+    // columns must not become an address/position just because they are fifth.
+    for (const [header, cells, map, expected, expectedExtra] of [
+      [
+        ["Название", "Email", "Телефон", "Сайт", "Адрес"],
+        ["Acme", "a@example.test", "555", "https://example.test", "Suite 3, Oak Road"],
+        companyCsvInput, { name: "Acme", email: "a@example.test", phone: "555", website: "https://example.test" },
+        { address: "Suite 3, Oak Road" },
+      ],
+      [
+        ["Имя", "Фамилия", "Email", "Телефон", "Должность"],
+        ["Mira", "June", "m@example.test", "555", "Shift lead"],
+        contactCsvInput, { firstName: "Mira", lastName: "June", email: "m@example.test", phone: "555" },
+        { position: "Shift lead" },
+      ],
+    ] as const) {
+      for (const [labels, values, fields] of [
+        [header, cells, { ...expected, ...expectedExtra }],
+        [header.slice(0, 4), cells.slice(0, 4), expected],
+        [[...header.slice(0, 4), "Other"], cells, expected],
+        [[...header.slice(0, 4), "Other", header[4]], [...cells, "unrelated"], expected],
+        [header, [...cells.slice(0, 4), ""], expected],
+      ] as const) {
+        const inputs: unknown[] = [];
+        const result = await importCsvRows(buildCsv([[...labels], [...values]]), async (row, columns) => {
+          inputs.push(map(row, columns))
+        })
+        expect(result).toEqual({ imported: 1, failed: 0 })
+        expect(inputs).toEqual([fields])
+      }
+    }
   })
 
   it("ошибка отдельной строки не прерывает импорт остальных", async () => {

@@ -20,7 +20,7 @@ export function ImportCsvButton({
   onDone,
   label = "Импорт",
 }: {
-  importRow: (cells: string[]) => Promise<unknown>
+  importRow: (cells: string[], header: readonly string[]) => Promise<unknown>
   onDone: () => void
   label?: string
 }) {
