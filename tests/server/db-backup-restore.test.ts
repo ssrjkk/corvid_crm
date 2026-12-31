@@ -630,6 +630,47 @@ describe("сохранность при коллизиях и отказах", (
         exclusive.close()
       }
       await expect(restoreBackup({ backup, target: source, backupDir: directory, force: true })).resolves.toMatchObject({ target: source })
+
+      // The encrypted restore yields during decoding, so an ordinary
+      // application initialization can finish before the exclusive lease.
+      const encrypted = await createBackup({ dbPath: source, backupDir: directory, key: BACKUP_KEY })
+      const initialize = (target: string, name: string) => {
+        const appLease = acquireDatabaseLease(target)
+        try {
+          fs.copyFileSync(source, target)
+          const db = new Database(target)
+          try { insertCompany(db, name) } finally { db.close() }
+        } finally {
+          appLease.close()
+        }
+      }
+      const target = path.join(directory, "created-during-decode.db")
+      const pending = restoreBackup({ backup: encrypted.target, target, backupDir: directory, key: BACKUP_KEY })
+      initialize(target, "drift-created-during-decode")
+      const originalBytes = fs.readFileSync(target)
+      await expect(pending).rejects.toThrow(/--force/)
+      expect(fs.readFileSync(target)).toEqual(originalBytes)
+      expect(companies(target)).toContain("drift-created-during-decode")
+
+      const forcedTarget = path.join(directory, "created-during-forced-decode.db")
+      const forced = restoreBackup({
+        backup: encrypted.target, target: forcedTarget, backupDir: directory, force: true, key: BACKUP_KEY,
+      })
+      initialize(forcedTarget, "drift-created-before-force")
+      const result = await forced
+      expect(result.safety).toBeTruthy()
+      expect(await snapshotCompanies(result.safety!)).toContain("drift-created-before-force")
+      expect(companies(forcedTarget)).toEqual(companies(source))
+
+      const newTarget = path.join(directory, "new-target.db")
+      await expect(restoreBackup({
+        backup: encrypted.target, target: newTarget, backupDir: directory, key: BACKUP_KEY,
+      })).resolves.toMatchObject({ target: newTarget, safety: null })
+      expect(companies(newTarget)).toEqual(companies(source))
+      const beforeSameFile = fs.readFileSync(source)
+      await expect(restoreBackup({ backup: source, target: source, backupDir: directory, force: true })).rejects.toThrow()
+      expect(fs.readFileSync(source)).toEqual(beforeSameFile)
+
     })
   })
 })
