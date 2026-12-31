@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { importCsvRows, EmptyCsvError } from "@/lib/csv"
+import { importCsvRows, CsvInputError, EmptyCsvError } from "@/lib/csv"
 
 describe("importCsvRows (логика импорта из ImportCsvButton)", () => {
   it("пропускает заголовок, считает импортированные и неудачные строки", async () => {
@@ -28,10 +28,19 @@ describe("importCsvRows (логика импорта из ImportCsvButton)", () 
     expect(res).toEqual({ imported: 0, failed: 3 })
   })
 
-  it("файл только с заголовком — EmptyCsvError с понятным текстом", async () => {
+  it("отклоняет пустой или незаконченный файл с понятным сообщением", async () => {
     await expect(importCsvRows("Имя;Email", async () => {})).rejects.toBeInstanceOf(
       EmptyCsvError
     )
     await expect(importCsvRows("", async () => {})).rejects.toThrow(/нет строк/)
+
+    const seen: string[][] = []
+    const collect = async (cells: string[]) => { seen.push(cells) }
+    await expect(importCsvRows('Name;Email\nFirst;one@example.test\n"Lost\nSecond;two@example.test', collect))
+      .rejects.toBeInstanceOf(CsvInputError)
+    expect(seen).toEqual([])
+    await expect(importCsvRows('Name;Email\n"Line one\nLine two";two@example.test', collect))
+      .resolves.toEqual({ imported: 1, failed: 0 })
+    expect(seen).toEqual([["Line one\nLine two", "two@example.test"]])
   })
 })

@@ -3,7 +3,7 @@
 import { useRef, useState } from "react"
 import { FileUp } from "lucide-react"
 import { toast } from "sonner"
-import { importCsvRows, EmptyCsvError } from "@/lib/csv"
+import { importCsvRows, CsvInputError } from "@/lib/csv"
 import { Button } from "@/components/ui/button"
 
 /**
@@ -40,7 +40,7 @@ export function ImportCsvButton({
       toast.success(`Импортировано: ${imported}${failed ? `, пропущено: ${failed}` : ""}`)
       onDone()
     } catch (error) {
-      if (error instanceof EmptyCsvError) {
+      if (error instanceof CsvInputError) {
         toast.error(error.message)
       } else {
         toast.error("Не удалось прочитать файл")

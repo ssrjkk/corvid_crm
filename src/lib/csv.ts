@@ -120,12 +120,17 @@ export function parseCsvLines(text: string): string[][] {
       cell += char
     }
   }
+  // An unclosed quote makes every subsequent newline ambiguous. Fail before any row is imported.
+  if (inQuotes) throw new CsvInputError("В CSV не закрыты кавычки. Проверьте файл и повторите импорт.")
   if (cell !== "" || row.length > 0) pushRow()
   return rows
 }
 
+/** File-level problems can be shown directly without exposing cell contents. */
+export class CsvInputError extends Error {}
+
 /** CSV-файл без строк с данными (только заголовок или пустой). */
-export class EmptyCsvError extends Error {}
+export class EmptyCsvError extends CsvInputError {}
 
 /**
  * Импортирует строки данных CSV (первая строка = заголовок) через колбэк.
