@@ -62,7 +62,7 @@ function headerDelimiter(text: string): ";" | "," | undefined {
       } else {
         quoted = !quoted
       }
-    } else if (!quoted && char === "\n") {
+    } else if (!quoted && (char === "\r" || char === "\n")) {
       if (hasValue) break
       commas = 0
       semicolons = 0
@@ -114,9 +114,10 @@ export function parseCsvLines(text: string): string[][] {
       inQuotes = true
     } else if (char === delimiter) {
       pushCell()
-    } else if (char === "\n") {
+    } else if (char === "\r" || char === "\n") {
+      if (char === "\r" && text[i + 1] === "\n") i++
       pushRow()
-    } else if (char !== "\r") {
+    } else {
       cell += char
     }
   }
