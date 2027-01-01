@@ -62,7 +62,7 @@ function headerDelimiter(text: string): ";" | "," | undefined {
       } else {
         quoted = !quoted
       }
-    } else if (!quoted && char === "\n") {
+    } else if (!quoted && (char === "\r" || char === "\n")) {
       if (hasValue) break
       commas = 0
       semicolons = 0
@@ -85,11 +85,17 @@ export function parseCsvLines(text: string): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let cell = ""
-  let inQuotes = false
+  let state: "plain" | "quoted" | "closed" = "plain"
+  let plainHasValue = false
+
+  const malformedQuote = () =>
+    new CsvInputError("Некорректные кавычки в CSV. Проверьте файл и повторите импорт.")
 
   const pushCell = () => {
     row.push(cell)
     cell = ""
+    state = "plain"
+    plainHasValue = false
   }
   const pushRow = () => {
     pushCell()
@@ -99,29 +105,35 @@ export function parseCsvLines(text: string): string[][] {
 
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
-    if (inQuotes) {
+    if (state === "quoted") {
       if (char === '"') {
         if (text[i + 1] === '"') {
           cell += '"'
           i++
         } else {
-          inQuotes = false
+          state = "closed"
         }
       } else {
         cell += char
       }
-    } else if (char === '"') {
-      inQuotes = true
     } else if (char === delimiter) {
       pushCell()
-    } else if (char === "\n") {
+    } else if (char === "\r" || char === "\n") {
+      if (char === "\r" && text[i + 1] === "\n") i++
       pushRow()
-    } else if (char !== "\r") {
+    } else if (char === '"') {
+      // A quote is only a field opener, not an instruction to erase an
+      // embedded quote or join adjacent fields. Keep legacy padding intact.
+      if (state === "closed" || plainHasValue) throw malformedQuote()
+      state = "quoted"
+    } else {
+      if (state === "closed" && char.trim() !== "") throw malformedQuote()
+      if (state === "plain" && !plainHasValue && char.trim() !== "") plainHasValue = true
       cell += char
     }
   }
-  // An unclosed quote makes every subsequent newline ambiguous. Fail before any row is imported.
-  if (inQuotes) throw new CsvInputError("В CSV не закрыты кавычки. Проверьте файл и повторите импорт.")
+  // Reject ambiguity before any row is imported, including rows before the error.
+  if (state === "quoted") throw new CsvInputError("В CSV не закрыты кавычки. Проверьте файл и повторите импорт.")
   if (cell !== "" || row.length > 0) pushRow()
   return rows
 }
