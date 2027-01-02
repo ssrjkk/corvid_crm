@@ -129,13 +129,22 @@ export function parseCsvLines(text: string): string[][] {
 /** File-level problems can be shown directly without exposing cell contents. */
 export class CsvInputError extends Error {}
 
+// Only phone-shaped international numbers may lose the apostrophe inserted
+// by spreadsheet-safe CSV export. Keep arbitrary text/formula-like cells and
+// every other field untouched; export still applies the existing protection.
+function importPhone(cell: string | undefined): string | undefined {
+  const value = cell?.trim()
+  if (!value) return undefined
+  return /^'\+[0-9][0-9 ().-]*$/.test(value) ? value.slice(1) : value
+}
+
 // Four leading cells keep the legacy positional import contract. Interpret the
 // fifth cell only when the header identifies that entity's writable export field.
 export function companyCsvInput(cells: string[], header: readonly string[]) {
   return {
     name: cells[0]?.trim() || "",
     email: cells[1]?.trim() || undefined,
-    phone: cells[2]?.trim() || undefined,
+    phone: importPhone(cells[2]),
     website: cells[3]?.trim() || undefined,
     ...(header[4]?.trim() === "Адрес" && cells[4]?.trim() ? { address: cells[4].trim() } : {}),
   }
@@ -146,7 +155,7 @@ export function contactCsvInput(cells: string[], header: readonly string[]) {
     firstName: cells[0]?.trim() || "",
     lastName: cells[1]?.trim() || undefined,
     email: cells[2]?.trim() || undefined,
-    phone: cells[3]?.trim() || undefined,
+    phone: importPhone(cells[3]),
     ...(header[4]?.trim() === "Должность" && cells[4]?.trim() ? { position: cells[4].trim() } : {}),
   }
 }

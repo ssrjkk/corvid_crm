@@ -16,6 +16,30 @@ describe("importCsvRows (логика импорта из ImportCsvButton)", () 
       ["Example, Inc.", "team@example.test", "", ""],
       ["Мария", "m@x.ru", "", ""],
     ])
+    // Protected international phone cells round-trip through both typed imports.
+    for (const [phone, expected] of [
+      ["+1 202 555 0100", "+1 202 555 0100"],
+      ["+7 (900) 000-00-00", "+7 (900) 000-00-00"],
+      ["+442079460000", "+442079460000"],
+      ["555", "555"],
+      ["+A1", "'+A1"],
+      ["=SUM(1,2)", "'=SUM(1,2)"],
+      ["'+text", "'+text"],
+    ] as const) {
+      const companyRows: unknown[] = []
+      const contactRows: unknown[] = []
+      const companies = buildCsv([["Название", "Email", "Телефон", "Сайт"], ["Acme", "", phone, ""]])
+      const contacts = buildCsv([["Имя", "Фамилия", "Email", "Телефон"], ["Mira", "", "", phone]])
+      // The export must still protect spreadsheet cells beginning with + or =.
+      if (/^[+=]/.test(phone)) {
+        expect(companies).toContain(`"'${phone}"`)
+        expect(contacts).toContain(`"'${phone}"`)
+      }
+      await importCsvRows(companies, async (row, columns) => { companyRows.push(companyCsvInput(row, columns).phone) })
+      await importCsvRows(contacts, async (row, columns) => { contactRows.push(contactCsvInput(row, columns).phone) })
+      expect(companyRows).toEqual([expected])
+      expect(contactRows).toEqual([expected])
+    }
     // Keep the header for entity-specific writable fields; extra spreadsheet
     // columns must not become an address/position just because they are fifth.
     for (const [header, cells, map, expected, expectedExtra] of [
